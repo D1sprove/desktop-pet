@@ -16,6 +16,7 @@ from app.chat import ChatManager, DeepSeekClient
 from app.collector import Collector, active_seconds_today
 from app.memory import MemoryManager
 from app.panel import DataPanel
+from app.persona import ProactiveScheduler
 from app.pet_window import PetWindow, build_tray
 from app.pomodoro import PHASE_STATE, Pomodoro
 from app.schedule_manager import ScheduleManager
@@ -40,6 +41,7 @@ class PetApp:
         self.collector = Collector(cfg)
         self.pomodoro = Pomodoro(cfg)
         self.schedule = ScheduleManager(cfg)
+        self.proactive = ProactiveScheduler(cfg, self.client, self.memory)
 
         # ---- UI
         self.pet = PetWindow(cfg)
@@ -79,6 +81,9 @@ class PetApp:
 
         # 面板 / 托盘 / 设置
         p.request_panel.connect(self.show_panel)
+        p.request_history.connect(lambda: self.show_panel("聊天记录"))
+        p.proactive_toggled.connect(self._on_proactive_toggle)
+        self.proactive.message_ready.connect(self._on_proactive_message)
         p.request_settings.connect(self.show_settings)
         p.request_quit.connect(self.quit)
         self.tray.messageClicked.connect(self.show_panel)
@@ -91,10 +96,18 @@ class PetApp:
 
     # ---------------------------------------------------------- 对话
     def on_chat(self, text: str):
-        self.pet.engine.notify_input()
+        self.pet.notify_input()
+        self.proactive.note_activity()
         if not self.client.available:
             self.pet.engine.set_state("speaking")
-            self.pet.say(self.chat.offline_reply(text))
+            reply = self.chat.offline_reply(text)
+            self.pet.say(reply)
+            # 离线对话同样入库，便于在「聊天记录」中回看
+            s = self.chat.session
+            s.messages.append({"role": "user", "content": text})
+            s.persist("user", text)
+            s.messages.append({"role": "assistant", "content": reply})
+            s.persist("assistant", reply)
             self.pet.engine.set_base_state("idle")
             return
         self.pet.stream_begin()
@@ -129,11 +142,14 @@ class PetApp:
     # ---------------------------------------------------------- 采集
     def on_sample(self, s: dict):
         self._last_sample = s
-        self.pet.engine.notify_input() if s["active"] else None
+        if s["active"]:
+            self.pet.notify_input()
+            self.proactive.note_activity()
 
     # ---------------------------------------------------------- 番茄钟
     def on_phase(self, phase: str, seconds: int):
         self.pet.engine.set_base_state(PHASE_STATE.get(phase, "idle"))
+        self.proactive.set_suppressed(phase == "work")
         if phase != "idle":
             self.log.info("番茄钟阶段: %s (%ss)", phase, seconds)
 
@@ -157,10 +173,27 @@ class PetApp:
         self.on_notify(title, body, state)
 
     # ---------------------------------------------------------- 面板
-    def show_panel(self):
+    def show_panel(self, tab: str | None = None):
+        self.proactive.note_activity()
+        if tab:
+            self.panel.show_tab(tab)
         self.panel.show()
         self.panel.raise_()
         self.panel.activateWindow()
+
+    # ---------------------------------------------------------- 数字人格
+    def _on_proactive_toggle(self, enabled: bool):
+        self.proactive.set_enabled(enabled)
+        save_config(self.cfg)
+        self.log.info("主动关心 -> %s", "开" if enabled else "关")
+
+    def _on_proactive_message(self, text: str):
+        self.pet.say(text, 8000)
+        self.pet.engine.set_state("happy", 1500)
+        s = self.chat.session
+        s.messages.append({"role": "assistant", "content": text})
+        s.persist("assistant", text)
+        self.log.info("主动关心发言：%s", text[:40])
 
     # ---------------------------------------------------------- 设置
     def show_settings(self):
@@ -194,6 +227,7 @@ class PetApp:
         if nxt:
             parts.append(f"下一节课：{nxt['name']} {nxt['start_time']} @ {nxt.get('location','')}")
         self.chat.set_context_extra("\n".join(parts))
+        self.proactive.set_context("\n".join(parts))
 
     # ---------------------------------------------------------- 资源自测
     def enable_bench(self):
@@ -246,6 +280,10 @@ class PetApp:
         self.log.info("正在退出…")
         try:
             self._bench_report()
+        except Exception:
+            pass
+        try:
+            self.proactive.stop()
         except Exception:
             pass
         try:

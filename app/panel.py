@@ -7,16 +7,19 @@
 from __future__ import annotations
 
 import csv
+import html
 import json
 from datetime import datetime
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter
-from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout,
-                               QHeaderView, QLabel, QMessageBox, QPushButton,
-                               QTableWidget, QTableWidgetItem, QTabWidget,
-                               QTextEdit, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+                               QMessageBox, QPushButton, QTableWidget,
+                               QTableWidgetItem, QTabWidget, QTextEdit,
+                               QVBoxLayout, QWidget)
 
+from app.chat import chat_history_days, load_chat_history
 from app.collector import app_top, category_stats, export_records, today_stats
 from app.memory import MemoryStore
 from app.utils import fmt_duration, today_token_usage
@@ -116,10 +119,12 @@ class DataPanel(QWidget):
 
         tabs = QTabWidget(self)
         tabs.addTab(self._build_overview(), "概览")
+        tabs.addTab(self._build_chat(), "聊天记录")
         tabs.addTab(self._build_memory(), "记忆")
         tabs.addTab(self._build_courses(), "课表")
         tabs.addTab(self._build_pomodoro(), "番茄钟/提醒")
         tabs.addTab(self._build_export(), "导出")
+        self.tabs = tabs
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 14, 14, 14)
@@ -195,6 +200,108 @@ class DataPanel(QWidget):
 
         lay.addStretch(1)
         return w
+
+    def _build_chat(self):
+        """全量聊天记录回看：按日期筛选、关键词搜索、导出。"""
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(6, 10, 6, 6)
+        lay.setSpacing(8)
+
+        bar = QHBoxLayout()
+        self.chat_day = QComboBox()
+        self.chat_day.addItem("全部日期", None)
+        self.chat_search = QLineEdit()
+        self.chat_search.setPlaceholderText("搜索聊天内容…")
+        self.chat_search.setClearButtonEnabled(True)
+        b_ref = QPushButton("刷新")
+        b_ref.clicked.connect(self.refresh_chat)
+        b_exp = QPushButton("导出")
+        b_exp.clicked.connect(self.export_chat)
+        bar.addWidget(self.chat_day, 1)
+        bar.addWidget(self.chat_search, 2)
+        bar.addWidget(b_ref)
+        bar.addWidget(b_exp)
+        lay.addLayout(bar)
+
+        self.chat_view = QTextEdit()
+        self.chat_view.setReadOnly(True)
+        lay.addWidget(self.chat_view)
+
+        self.chat_count = QLabel("对话保存在本地 data/pet.db")
+        self.chat_count.setStyleSheet("color:#8a97ab;font-size:11px;")
+        lay.addWidget(self.chat_count)
+
+        self.chat_day.currentIndexChanged.connect(self.refresh_chat)
+        self._chat_search_timer = QTimer(self)
+        self._chat_search_timer.setSingleShot(True)
+        self._chat_search_timer.setInterval(250)
+        self._chat_search_timer.timeout.connect(self.refresh_chat)
+        self.chat_search.textChanged.connect(
+            lambda: self._chat_search_timer.start())
+
+        self._load_chat_days()
+        return w
+
+    def _load_chat_days(self):
+        days = chat_history_days()
+        cur = self.chat_day.currentData() if hasattr(self, "chat_day") else None
+        self.chat_day.blockSignals(True)
+        self.chat_day.clear()
+        self.chat_day.addItem("全部日期", None)
+        for d in days:
+            self.chat_day.addItem(d, d)
+        idx = self.chat_day.findData(cur)
+        self.chat_day.setCurrentIndex(idx if idx >= 0 else 0)
+        self.chat_day.blockSignals(False)
+
+    def refresh_chat(self):
+        try:
+            self._load_chat_days()
+            day = self.chat_day.currentData()
+            kw = self.chat_search.text().strip()
+            rows = load_chat_history(day, kw, limit=400)
+            parts = []
+            for r in rows:
+                mine = r["role"] == "user"
+                who, color, bg = (("我", "#2f6fd0", "#eef5ff") if mine
+                                  else ("桌宠", "#3a7a5c", "#f1f8f3"))
+                t = datetime.fromtimestamp(r["ts"]).strftime("%m-%d %H:%M")
+                body = html.escape(r["content"]).replace("\n", "<br>")
+                parts.append(
+                    f'<div style="margin:6px 0;">'
+                    f'<span style="color:#8a97ab;font-size:10px;">{t}</span> '
+                    f'<b style="color:{color};font-size:11px;">{who}</b>'
+                    f'<div style="background:{bg};border-radius:8px;padding:7px 10px;'
+                    f'font-size:12px;color:#1e2733;">{body}</div></div>')
+            self.chat_view.setHtml(
+                "".join(parts) or
+                "<p style='color:#8a97ab;'>还没有聊天记录，先和桌宠说句话吧～</p>")
+            self.chat_count.setText(
+                f"显示 {len(rows)} 条 · 全部对话存于本地 data/pet.db"
+                "（上下文压缩不删除历史）")
+        except Exception:
+            pass
+
+    def export_chat(self):
+        path = self._save_path("chat_history", "json")
+        if not path:
+            return
+        rows = load_chat_history(self.chat_day.currentData(),
+                                 self.chat_search.text().strip(), limit=10000)
+        data = [{"time": datetime.fromtimestamp(r["ts"]).strftime("%Y-%m-%d %H:%M:%S"),
+                 "role": r["role"], "content": r["content"]} for r in rows]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        QMessageBox.information(self, "导出成功", f"{len(data)} 条对话 -> {path}")
+
+    def show_tab(self, name: str):
+        for i in range(self.tabs.count()):
+            if self.tabs.tabText(i) == name:
+                self.tabs.setCurrentIndex(i)
+                if name == "聊天记录":
+                    self.refresh_chat()
+                return
 
     def _build_memory(self):
         w = QWidget()
@@ -423,6 +530,7 @@ class DataPanel(QWidget):
     # ---------------------------------------------------------- 生命周期
     def showEvent(self, e):
         self.refresh()
+        self.refresh_chat()
         self._timer.start()
         super().showEvent(e)
 

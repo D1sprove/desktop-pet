@@ -79,19 +79,28 @@ class MemoryStore:
         return n
 
     def recall(self, query: str, limit: int = 8) -> List[Dict]:
-        """关键词召回：命中关键词数 * 权重 排序，并累加 hit_count。"""
+        """关键词召回：命中数 × 权重 × 时间衰减 × 命中加成，并累加 hit_count。
+
+        时间衰减（30 天半衰期，下限 0.25）让久未强化的记忆自然淡出，
+        常被命中的记忆则更稳固；记忆本身不会因此被删除。
+        """
         keys = set(tokenize(query))
         rows = get_db().execute(
             "SELECT * FROM memories ORDER BY weight DESC, updated_at DESC LIMIT 400"
         ).fetchall()
+        now = time.time()
         scored = []
         for r in rows:
             text = f"{r['subject']} {r['content']}"
             k = set(tokenize(text))
-            score = len(keys & k)
-            if score <= 0:
+            overlap = len(keys & k)
+            if overlap <= 0:
                 continue
-            scored.append((score * float(r["weight"]), dict(r)))
+            age_days = max(0.0, (now - float(r["updated_at"] or now)) / 86400)
+            decay = max(0.25, 0.5 ** (age_days / 30.0))
+            hit_bonus = 1.0 + 0.1 * min(int(r["hit_count"] or 0), 10)
+            score = overlap * float(r["weight"] or 1.0) * decay * hit_bonus
+            scored.append((score, dict(r)))
         scored.sort(key=lambda x: x[0], reverse=True)
         out = [d for _, d in scored[:limit]]
         if out:

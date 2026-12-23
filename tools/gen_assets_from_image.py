@@ -23,16 +23,18 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 ROOT = Path(__file__).resolve().parent.parent
 ANIM_DIR = ROOT / "assets" / "animations"
 ICON_DIR = ROOT / "assets" / "icons"
+POSES_DIR = ROOT / "assets" / "poses"
 SRC_DEFAULT = ROOT / "assets" / "source_character.png"
 ANIM_DIR.mkdir(parents=True, exist_ok=True)
 ICON_DIR.mkdir(parents=True, exist_ok=True)
+POSES_DIR.mkdir(parents=True, exist_ok=True)
 
 W, H = 180, 200          # 与 config.yaml pet.width/height 一致
 MAGIC = (255, 0, 255)    # 背景标记色
 
 # 状态 -> (帧数, 每帧ms, 动作)   幅度已调低：待机时安静浮动，不乱跳
 STATES = {
-    "idle":     (8, 220, "bob"),
+    "idle":     (12, 160, "bob"),
     "thinking": (8, 200, "tilt"),
     "speaking": (8, 130, "talk"),
     "happy":    (8, 110, "jump"),
@@ -215,27 +217,98 @@ def save_gif(frames, path: Path, durations):
                     optimize=False)
 
 
-def build_state(base: Image.Image, state: str, n: int, dur: int, motion: str):
+def discover_poses(ref: Image.Image) -> dict:
+    """读取 assets/poses/*.png 透明立绘，按统一尺度对齐，避免帧间角色大小跳变。
+
+    命名约定：含 blink = 眨眼帧，含 wave = 挥手帧，其余作为备用姿势；
+    所有图片均为透明背景 PNG（可用 AI 抠图工具生成）。
+    """
+    scale = min((W - 12) / ref.width, (H - 12) / ref.height)
+
+    def _place(im: Image.Image) -> Image.Image:
+        im = im.resize((max(1, int(im.width * scale)),
+                        max(1, int(im.height * scale))), Image.LANCZOS)
+        canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        canvas.alpha_composite(im, ((W - im.width) // 2, H - im.height - 4))
+        return canvas
+
+    poses = {"base": _place(ref)}
+    for p in sorted(POSES_DIR.glob("*.png")):
+        try:
+            opened = Image.open(p)
+            if not is_pre_cutout(opened):
+                continue
+            cut = defringe_white(opened.convert("RGBA"))
+            bbox = cut.getchannel("A").getbbox()
+            if bbox:
+                poses[p.stem.lower()] = _place(cut.crop(bbox))
+        except Exception:
+            continue
+    return poses
+
+
+def _pose_sequence(state: str, poses: dict, n: int) -> list:
+    """按状态挑选关键帧序列，形成真正的表情/动作变化（而不只是整体位移）。"""
+    base = poses["base"]
+    named = {k: v for k, v in poses.items() if k != "base"}
+    blink = next((v for k, v in named.items() if "blink" in k), None)
+    wave = next((v for k, v in named.items() if "wave" in k), None)
+    other = [v for k, v in named.items()
+             if "blink" not in k and "wave" not in k]
+
+    if state == "idle":
+        # 约 1.9s 周期中自然眨眼 2 帧（~0.32s），其余时间安静浮动
+        seq = [base] * n
+        if blink and n >= 8:
+            seq[n // 2] = blink
+            seq[n // 2 + 1] = blink
+        return seq
+    if state == "happy":
+        if wave:
+            return [base, wave, wave, wave, wave, base, wave, wave]
+        return [base] * n
+    if state == "speaking":
+        if wave:
+            return [base, wave, base, blink or base,
+                    base, wave, base, blink or base]
+        return [base] * n
+    if state == "sleep":
+        if blink:
+            return [blink, blink, base, blink, blink, blink]
+        return [base] * n
+    if state == "remind" and wave:
+        return [wave, base, wave, base, wave, base, wave, base]
+    if state in ("working", "break") and blink:
+        return [base, base, base, blink, base, base, base, base]
+    if other:
+        return [base, other[0], base, base, base, other[0], base, base]
+    return [base] * n
+
+
+def build_state(base: Image.Image, state: str, n: int, dur: int, motion: str,
+                poses: dict | None = None):
+    seq = _pose_sequence(state, poses or {"base": base}, n)
     frames = []
     for i in range(n):
         t = i / n
+        cur = seq[i % len(seq)]
         if motion == "bob":
-            f = frame(base, dy=math.sin(t * 2 * math.pi) * 2)
+            f = frame(cur, dy=math.sin(t * 2 * math.pi) * 2)
         elif motion == "tilt":
-            f = frame(base, dy=math.sin(t * 2 * math.pi) * 1.2,
+            f = frame(cur, dy=math.sin(t * 2 * math.pi) * 1.2,
                       tilt=math.sin(t * 2 * math.pi) * 1.2)
         elif motion == "talk":
-            f = frame(base, dy=math.sin(t * 4 * math.pi) * 1.2,
+            f = frame(cur, dy=math.sin(t * 4 * math.pi) * 1.2,
                       squash=1 + 0.015 * math.sin(t * 4 * math.pi))
         elif motion == "jump":
-            f = frame(base, dy=-abs(math.sin(t * 2 * math.pi)) * 12)
+            f = frame(cur, dy=-abs(math.sin(t * 2 * math.pi)) * 12)
         elif motion == "shake":
-            f = frame(base, dy=0, dx=math.sin(t * 4 * math.pi) * 6)
+            f = frame(cur, dy=0, dx=math.sin(t * 4 * math.pi) * 6)
         elif motion == "sleep":
-            f = frame(base, dy=math.sin(t * 2 * math.pi) * 1.5, tilt=2.0,
+            f = frame(cur, dy=math.sin(t * 2 * math.pi) * 1.5, tilt=2.0,
                       brightness=0.75)
         else:
-            f = frame(base, dy=0)
+            f = frame(cur, dy=0)
         frames.append(f)
 
     out = ANIM_DIR / f"{state}.gif"
@@ -308,9 +381,11 @@ def main():
     print(f"   主体尺寸 {cut.width}x{cut.height} -> assets/pet_base.png")
 
     print("2) 生成各状态 GIF …")
-    base = fit_character(cut)
+    poses = discover_poses(cut)
+    print(f"   可用姿势：{', '.join(poses.keys())}")
+    base = poses["base"]
     for state, (n, dur, motion) in STATES.items():
-        p = build_state(base, state, n, dur, motion)
+        p = build_state(base, state, n, dur, motion, poses)
         print(f"   {state}.gif  {p.stat().st_size/1024:.0f} KB")
 
     print("3) 托盘图标 …")

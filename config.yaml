@@ -49,6 +49,19 @@ pet:
   active_fps: 12
   sleep_after_minutes: 30
   mouse_transparent: true
+  crawl:
+    enabled: true
+    idle_minutes: 5
+    speed: 14
+    zone: bottom
+    margin: 8
+persona:
+  card_file: assets/persona.md
+  proactive: true
+  proactive_interval_minutes: 25
+  idle_min_minutes: 2
+  idle_max_minutes: 40
+  quiet_hours: 23:00-07:00
 context:
   max_tokens: 6000
   keep_recent: 12
@@ -118,3 +131,11 @@ logging:
   level: INFO
   max_bytes: 1048576
   backup_count: 3
+sleep_after_minutes: 30
+mouse_transparent: true
+crawl:
+  enabled: true
+  idle_minutes: 5
+  speed: 14
+  zone: bottom
+  margin: 8

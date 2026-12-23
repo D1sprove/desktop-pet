@@ -82,6 +82,21 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "active_fps": 12,
         "sleep_after_minutes": 30,    # 无操作进入瞌睡
         "mouse_transparent": True,
+        "crawl": {
+            "enabled": True,          # 闲置时沿屏幕底边缓慢爬行
+            "idle_minutes": 5,        # 键鼠空闲超过该分钟数才开始
+            "speed": 14,              # 每秒像素（很慢，不干扰工作）
+            "zone": "bottom",         # bottom / right
+            "margin": 8,              # 距屏幕可用区边缘
+        },
+    },
+    "persona": {
+        "card_file": "assets/persona.md",  # 独立数字人格卡，可直接编辑
+        "proactive": True,                 # 轻度空闲时主动关心
+        "proactive_interval_minutes": 25,  # 两次主动搭话的最小间隔
+        "idle_min_minutes": 2,             # 空闲超过该值才可能开口
+        "idle_max_minutes": 40,            # 空闲太久（离开电脑）不再打扰
+        "quiet_hours": "23:00-07:00",      # 安静时段
     },
     "context": {
         "max_tokens": 6000,           # 上下文预算

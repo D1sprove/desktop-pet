@@ -13,6 +13,7 @@ from typing import Dict, Iterator, List
 
 from PySide6.QtCore import QObject, QThread, Signal
 
+from app.persona import load_persona_card
 from app.utils import (db_tx, estimate_tokens, get_db, record_token_usage,
                        today_str)
 
@@ -141,6 +142,38 @@ class DeepSeekClient:
             pass
 
 
+# ---------------------------------------------------------------- 历史对话查询
+def chat_history_days() -> List[str]:
+    """返回已有对话记录的日期列表（YYYY-MM-DD，倒序）。"""
+    try:
+        rows = get_db().execute(
+            "SELECT DISTINCT date(ts, 'unixepoch', 'localtime') AS d "
+            "FROM messages ORDER BY d DESC").fetchall()
+        return [r["d"] for r in rows if r["d"]]
+    except Exception:
+        return []
+
+
+def load_chat_history(day: str | None = None, keyword: str = "",
+                      limit: int = 400) -> List[Dict]:
+    """读取全量对话记录；上下文压缩只截内存，不删库，历史始终完整。"""
+    sql = "SELECT id, session_id, role, content, ts FROM messages WHERE 1=1"
+    args: List = []
+    if day:
+        sql += " AND date(ts, 'unixepoch', 'localtime') = ?"
+        args.append(day)
+    if keyword:
+        sql += " AND content LIKE ?"
+        args.append(f"%{keyword}%")
+    sql += " ORDER BY id DESC LIMIT ?"
+    args.append(int(limit))
+    try:
+        rows = get_db().execute(sql, args).fetchall()
+    except Exception:
+        return []
+    return [dict(r) for r in reversed(rows)]
+
+
 # ---------------------------------------------------------------- 会话
 class ChatSession:
     """多轮上下文 + token 预算 + 摘要压缩（纯逻辑，无 Qt 依赖，便于测试）。"""
@@ -194,7 +227,9 @@ class ChatSession:
         base = (preset.get("system", "") or "").strip()
         now = datetime.datetime.now()
         week = "一二三四五六日"[now.weekday()]
+        card = load_persona_card(self.cfg)
         parts = [base,
+                 ("\n【数字人格卡】\n" + card) if card else "",
                  f"\n当前时间：{now:%Y-%m-%d} 星期{week} {now:%H:%M}"]
         if self.summary:
             parts.append(f"\n更早对话的摘要：\n{self.summary}")

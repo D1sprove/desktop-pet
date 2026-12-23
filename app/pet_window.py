@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import (QAction, QBitmap, QColor, QFont, QIcon, QImage,
                            QPainter, QPainterPath, QPixmap, QRegion)
-from PySide6.QtWidgets import (QApplication, QLabel, QLineEdit, QMenu,
-                               QSystemTrayIcon, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit,
+                               QMenu, QPushButton, QSystemTrayIcon, QTextEdit,
+                               QVBoxLayout, QWidget)
 
 from app.animations import STATE_LABEL, AnimationEngine
 from app.utils import DATA_DIR, ICON_DIR
@@ -136,30 +138,72 @@ class BubbleWindow(QWidget):
 
 # ---------------------------------------------------------------- 聊天输入框
 class ChatInputWindow(QWidget):
-    """极简聊天输入框（回车发送，Esc 关闭）。"""
+    """与气泡同风格的圆角无边框输入卡片：多行自适应、Enter 发送、Esc 关闭。"""
 
     submitted = Signal(str)
+    show_history = Signal()
 
     def __init__(self, cfg: dict, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("和桌宠说说话")
-        self.setWindowFlags(Qt.WindowStaysOnTopHint | Qt.Tool)
-        self.resize(420, 92)
-        self.edit = QLineEdit(self)
-        self.edit.setPlaceholderText("说点什么吧…（Enter 发送 / Esc 关闭）")
+        self.setWindowFlags(
+            Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool |
+            Qt.NoDropShadowWindowHint
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setFixedWidth(360)
+
         fam = cfg.get("ui", {}).get("font_family", "Microsoft YaHei")
+        self.edit = QTextEdit(self)
+        self.edit.setPlaceholderText("说点什么吧…（Enter 发送 / Shift+Enter 换行）")
         self.edit.setFont(QFont(fam, 11))
         self.edit.setStyleSheet(
-            "QLineEdit{padding:10px 12px;border:1px solid #c9d6ea;border-radius:14px;"
-            "background:#ffffff;color:#1e2733;}"
-            "QLineEdit:focus{border:1px solid #7FB2FF;}")
+            "QTextEdit{background:transparent;border:none;padding:2px 4px;"
+            "color:#1e2733;}")
+        self.edit.setFixedHeight(40)
+        self.edit.textChanged.connect(self._auto_resize)
+        self.edit.installEventFilter(self)
+
+        tip = QLabel("Enter 发送 · Shift+Enter 换行")
+        tip.setStyleSheet("color:#8a97ab;font-size:10px;background:transparent;")
+        btn_hist = QPushButton("📜 聊天记录")
+        btn_hist.setCursor(Qt.PointingHandCursor)
+        btn_hist.setStyleSheet(
+            "QPushButton{background:transparent;border:none;color:#5b86c7;"
+            "font-size:11px;padding:2px 4px;}"
+            "QPushButton:hover{color:#2f6fd0;text-decoration:underline;}")
+        btn_hist.clicked.connect(self.show_history.emit)
+
+        bar = QHBoxLayout()
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.addWidget(tip)
+        bar.addStretch(1)
+        bar.addWidget(btn_hist)
+
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(4)
+        lay.addLayout(bar)
         lay.addWidget(self.edit)
-        self.edit.returnPressed.connect(self._send)
+        self.adjustSize()
+
+    def _auto_resize(self):
+        h = max(40, min(112, int(self.edit.document().size().height()) + 12))
+        self.edit.setFixedHeight(h)
+        self.adjustSize()
+        self._reposition()
+
+    def eventFilter(self, obj, e):
+        if obj is self.edit and e.type() == QEvent.KeyPress:
+            if e.key() in (Qt.Key_Return, Qt.Key_Enter):
+                if e.modifiers() & Qt.ShiftModifier:
+                    return False
+                self._send()
+                return True
+        return super().eventFilter(obj, e)
 
     def _send(self):
-        text = self.edit.text().strip()
+        text = self.edit.toPlainText().strip()
         if not text:
             return
         self.edit.clear()
@@ -171,8 +215,31 @@ class ChatInputWindow(QWidget):
         else:
             super().keyPressEvent(e)
 
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = self.rect().adjusted(2, 2, -2, -2)
+        path = QPainterPath()
+        path.addRoundedRect(r, 14, 14)
+        p.setPen(QColor("#d6e3f7"))
+        p.setBrush(QColor(255, 255, 255, 250))
+        p.drawPath(path)
+        p.end()
+
+    def _reposition(self):
+        owner = self.parent()
+        if isinstance(owner, PetWindow):
+            g = owner.geometry()
+            self.popup(QPoint(g.center().x(), g.top()))
+
     def popup(self, near: QPoint):
-        self.move(near.x() - self.width() // 2, near.y() - self.height() - 16)
+        scr = QApplication.primaryScreen().availableGeometry()
+        x = max(scr.left() + 6, min(near.x() - self.width() // 2,
+                                   scr.right() - self.width() - 6))
+        y = near.y() - self.height() - 16
+        if y < scr.top() + 6:
+            y = near.y() + 24
+        self.move(x, min(y, scr.bottom() - self.height() - 6))
         self.show()
         self.raise_()
         self.activateWindow()
@@ -188,6 +255,8 @@ class PetWindow(QWidget):
     personality_changed = Signal(str)
     pomodoro_toggled = Signal()
     double_clicked = Signal()
+    request_history = Signal()
+    proactive_toggled = Signal(bool)
 
     def __init__(self, cfg: dict):
         super().__init__()
@@ -214,6 +283,19 @@ class PetWindow(QWidget):
 
         self._drag_offset: QPoint | None = None
         self._mask_state = None
+        self._last_activity = time.time()
+
+        # 闲置边缘爬行：空闲超过阈值才启动，一有操作立刻停止
+        self._crawling = False
+        self._crawl_phase = "settle"
+        self._crawl_dir = 1
+        self._crawl_timer = QTimer(self)
+        self._crawl_timer.setInterval(120)
+        self._crawl_timer.timeout.connect(self._crawl_tick)
+        self._idle_check = QTimer(self)
+        self._idle_check.setInterval(2000)
+        self._idle_check.timeout.connect(self._check_crawl)
+        self._idle_check.start()
 
         self._restore_position()
         self.engine.state_changed.connect(self._on_state_changed)
@@ -296,11 +378,103 @@ class PetWindow(QWidget):
         else:
             self.clearMask()
 
+    # ---------------------------------------------------------- 闲置爬行
+    def notify_input(self):
+        """用户有键鼠 / 对话操作：刷新活跃时间并立即停止爬行。"""
+        self._last_activity = time.time()
+        self.engine.notify_input()
+        if self._crawling:
+            self.stop_crawl()
+
+    def crawl_enabled(self) -> bool:
+        return bool(self.cfg.get("pet", {}).get("crawl", {}).get("enabled", False))
+
+    def set_crawl_enabled(self, enabled: bool):
+        self.cfg.setdefault("pet", {}).setdefault("crawl", {})["enabled"] = bool(enabled)
+        if enabled:
+            self._last_activity = time.time()
+        else:
+            self.stop_crawl()
+
+    def _check_crawl(self):
+        c = self.cfg.get("pet", {}).get("crawl", {})
+        if not c.get("enabled", False) or self._crawling or self._drag_offset is not None:
+            return
+        chat = getattr(self, "_chat", None)
+        if chat is not None and chat.isVisible():
+            return
+        idle_min = float(c.get("idle_minutes", 5))
+        if time.time() - self._last_activity >= idle_min * 60:
+            self.start_crawl()
+
+    def start_crawl(self):
+        if self._crawling:
+            return
+        self._crawling = True
+        self._crawl_phase = "settle"
+        self._crawl_timer.start()
+
+    def stop_crawl(self):
+        if not self._crawling:
+            return
+        self._crawling = False
+        self._crawl_timer.stop()
+        # 不覆盖用户手动拖好并保存的位置
+
+    def _crawl_tick(self):
+        if not self._crawling or self._drag_offset is not None:
+            self.stop_crawl()
+            return
+        c = self.cfg.get("pet", {}).get("crawl", {})
+        screen = QApplication.screenAt(self.geometry().center()) or QApplication.primaryScreen()
+        scr = screen.availableGeometry()
+        margin = int(c.get("margin", 8))
+        zone = str(c.get("zone", "bottom")).lower()
+        step = max(1, int(round(float(c.get("speed", 14)) * 0.12)))
+        pos = self.pos()
+
+        if zone == "right":
+            tx = scr.right() - self.width() - margin
+            ty = scr.bottom() - self.height() - margin
+            ty = max(scr.top() + margin, min(ty, scr.bottom() - self.height() - margin))
+            if self._crawl_phase == "settle":
+                dy = max(-6, min(6, ty - pos.y()))
+                self.move(tx, pos.y() + dy)
+                if abs(ty - pos.y()) <= 2:
+                    self._crawl_phase = "move"
+            else:
+                ny = pos.y() + self._crawl_dir * step
+                min_y, max_y = scr.top() + margin, scr.bottom() - self.height() - margin
+                if ny <= min_y:
+                    ny, self._crawl_dir = min_y, 1
+                elif ny >= max_y:
+                    ny, self._crawl_dir = max_y, -1
+                self.move(tx, ny)
+        else:
+            tx = scr.right() - self.width() - margin if self._crawl_phase == "settle" else pos.x()
+            ty = scr.bottom() - self.height() - margin
+            if self._crawl_phase == "settle":
+                dy = max(-6, min(6, ty - pos.y()))
+                self.move(pos.x(), pos.y() + dy)
+                if abs(ty - pos.y()) <= 2:
+                    self._crawl_phase = "move"
+                    # 从当前位置向左慢慢逛
+                    self._crawl_dir = -1 if pos.x() > scr.left() + (scr.width() - self.width()) // 2 else 1
+            else:
+                nx = pos.x() + self._crawl_dir * step
+                min_x, max_x = scr.left() + margin, scr.right() - self.width() - margin
+                if nx <= min_x:
+                    nx, self._crawl_dir = min_x, 1
+                elif nx >= max_x:
+                    nx, self._crawl_dir = max_x, -1
+                self.move(nx, ty)
+        self.bubble._reposition()
+
     # ---------------------------------------------------------- 交互
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
             self._drag_offset = e.globalPosition().toPoint() - self.frameGeometry().topLeft()
-            self.engine.notify_input()
+            self.notify_input()
             e.accept()
         elif e.button() == Qt.RightButton:
             self._show_menu(e.globalPosition().toPoint())
@@ -324,7 +498,7 @@ class PetWindow(QWidget):
 
     def enterEvent(self, e):
         # 鼠标划过不再触发开心动画（避免看起来"瞎跳"），只算一次交互
-        self.engine.notify_input()
+        self.notify_input()
         super().enterEvent(e)
 
     # ---------------------------------------------------------- 菜单
@@ -354,6 +528,16 @@ class PetWindow(QWidget):
             group.append(act)
 
         menu.addAction("🍅 番茄钟 开始/暂停").triggered.connect(self.pomodoro_toggled.emit)
+        crawl = QAction("🐾 闲置时沿边缘爬行", self)
+        crawl.setCheckable(True)
+        crawl.setChecked(self.crawl_enabled())
+        crawl.triggered.connect(self.set_crawl_enabled)
+        menu.addAction(crawl)
+        proactive = QAction("✨ 主动关心（数字人格）", self)
+        proactive.setCheckable(True)
+        proactive.setChecked(bool(self.cfg.get("persona", {}).get("proactive", True)))
+        proactive.triggered.connect(self.proactive_toggled.emit)
+        menu.addAction(proactive)
         passthrough = QAction("🖱️ 鼠标穿透（空白区域）", self)
         passthrough.setCheckable(True)
         passthrough.setChecked(bool(self.cfg["pet"].get("mouse_transparent", True)))
@@ -368,7 +552,8 @@ class PetWindow(QWidget):
         if not hasattr(self, "_chat") or self._chat is None:
             self._chat = ChatInputWindow(self.cfg, None)
             self._chat.submitted.connect(self.chat_submitted.emit)
-        self._chat.popup(self.geometry().topLeft())
+            self._chat.show_history.connect(self.request_history.emit)
+        self._chat.popup(QPoint(self.geometry().center().x(), self.geometry().top()))
 
     def open_chat(self):
         self._open_chat()
