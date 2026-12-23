@@ -42,6 +42,7 @@ STATES = {
     "working":  (8, 240, "bob"),
     "break":    (8, 300, "bob"),
     "sleep":    (6, 400, "sleep"),
+    "crawl":    (8, 220, "crawl"),
 }
 
 
@@ -253,9 +254,14 @@ def _pose_sequence(state: str, poses: dict, n: int) -> list:
     named = {k: v for k, v in poses.items() if k != "base"}
     blink = next((v for k, v in named.items() if "blink" in k), None)
     wave = next((v for k, v in named.items() if "wave" in k), None)
+    crawl = [v for k, v in named.items() if "crawl" in k]
     other = [v for k, v in named.items()
-             if "blink" not in k and "wave" not in k]
+             if "blink" not in k and "wave" not in k and "crawl" not in k]
 
+    if state == "crawl":
+        if crawl:
+            return [crawl[i % len(crawl)] for i in range(n)]
+        return [base] * n
     if state == "idle":
         # 约 1.9s 周期中自然眨眼 2 帧（~0.32s），其余时间安静浮动
         seq = [base] * n
@@ -307,6 +313,11 @@ def build_state(base: Image.Image, state: str, n: int, dur: int, motion: str,
         elif motion == "sleep":
             f = frame(cur, dy=math.sin(t * 2 * math.pi) * 1.5, tilt=2.0,
                       brightness=0.75)
+        elif motion == "crawl":
+            # 轻微起伏 + 左右挪动，配合四肢着地关键帧形成缓慢爬行感
+            f = frame(cur, dy=-abs(math.sin(t * 4 * math.pi)) * 2.2,
+                      dx=math.sin(t * 2 * math.pi) * 2.0,
+                      tilt=math.sin(t * 4 * math.pi) * 0.8)
         else:
             f = frame(cur, dy=0)
         frames.append(f)

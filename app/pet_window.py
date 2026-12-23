@@ -412,6 +412,8 @@ class PetWindow(QWidget):
             return
         self._crawling = True
         self._crawl_phase = "settle"
+        self._base_before_crawl = self.engine._base_state
+        self.engine.set_state("crawl")
         self._crawl_timer.start()
 
     def stop_crawl(self):
@@ -419,6 +421,7 @@ class PetWindow(QWidget):
             return
         self._crawling = False
         self._crawl_timer.stop()
+        self.engine.set_state(getattr(self, "_base_before_crawl", "idle"))
         # 不覆盖用户手动拖好并保存的位置
 
     def _crawl_tick(self):
