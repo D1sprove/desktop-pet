@@ -168,41 +168,50 @@ def frame(base: Image.Image, dy: float, dx: float = 0.0,
 
 
 KEY = (255, 0, 255)      # 透明区域填充色（角色中不存在品红，便于做透明索引）
+ALPHA_CUT = 96           # GIF 只支持二值透明，低于此阈值的边缘像素判为透明
 
 
-def _keyed(rgba: Image.Image) -> Image.Image:
-    """把透明像素替换为纯品红，供量化后指定透明索引。"""
+def _split_rgba(rgba: Image.Image):
+    """返回 (仅含前景的RGB, 透明二值mask)。关键：绝不让品红与半透明边缘混合。"""
     a = rgba.getchannel("A")
-    bg = Image.new("RGBA", rgba.size, KEY + (255,))
-    return Image.composite(rgba, bg, a).convert("RGB")
+    mask = a.point(lambda v: 255 if v >= ALPHA_CUT else 0)
+    fg = rgba.convert("RGB")
+    return fg, mask
 
 
 def save_gif(frames, path: Path, durations):
-    """共享调色板 + 正确的透明索引（修复黑框问题）。"""
-    keyed = [_keyed(f) for f in frames]
-    pal = keyed[0].quantize(colors=255)
-    pframes = [k.quantize(palette=pal, dither=Image.Dither.NONE) for k in keyed]
-
-    # 量化可能把品红映射到"近似品红"的相邻索引（如 253,0,253），
-    # 这里把所有接近品红的索引强制归并到一个确切透明索引。
-    pal_list = pframes[0].getpalette() or []
+    """共享调色板 + 独立透明索引：无黑框、无品红/白边残留。"""
+    split = [_split_rgba(f) for f in frames]
+    # 用首帧前景生成 254 色共享调色板，第 254 号槽位固定留给透明色
+    fg0, mask0 = split[0]
+    pal_img = fg0.quantize(colors=254, dither=Image.Dither.NONE)
+    pal_list = list(pal_img.getpalette() or [])
     if len(pal_list) < 768:
-        pal_list = pal_list + [0] * (768 - len(pal_list))
+        pal_list += [0] * (768 - len(pal_list))
+    transparent_index = 254
+    pal_list[transparent_index * 3: transparent_index * 3 + 3] = list(KEY)
 
-    def _d2(i):
+    def _nearest_opaque(i):
         r, g, b = pal_list[i * 3], pal_list[i * 3 + 1], pal_list[i * 3 + 2]
-        return (r - KEY[0]) ** 2 + (g - KEY[1]) ** 2 + (b - KEY[2]) ** 2
+        return min(range(transparent_index),
+                   key=lambda j: (r - pal_list[j * 3]) ** 2
+                   + (g - pal_list[j * 3 + 1]) ** 2
+                   + (b - pal_list[j * 3 + 2]) ** 2)
 
-    best = min(range(256), key=_d2)
-    pal_list[best * 3: best * 3 + 3] = [KEY[0], KEY[1], KEY[2]]
-    near = {i for i in range(256) if i != best and _d2(i) < 3000}
-    for pf in pframes:
+    pframes = []
+    for fg, mask in split:
+        pf = fg.quantize(palette=pal_img, dither=Image.Dither.NONE)
         pf.putpalette(pal_list)
-        if near:
-            pf.putdata([best if i in near else i for i in pf.getdata()])
+        data = pf.get_flattened_data() if hasattr(pf, "get_flattened_data") else pf.getdata()
+        mdata = mask.get_flattened_data() if hasattr(mask, "get_flattened_data") else mask.getdata()
+        # 前景像素不能落到透明槽位；透明像素强制落到透明槽位
+        out = [transparent_index if m == 0 else (i if i < transparent_index else _nearest_opaque(i))
+               for i, m in zip(data, mdata)]
+        pf.putdata(out)
+        pframes.append(pf)
 
     pframes[0].save(path, save_all=True, append_images=pframes[1:], loop=0,
-                    duration=durations, disposal=2, transparency=best,
+                    duration=durations, disposal=2, transparency=transparent_index,
                     optimize=False)
 
 
@@ -244,6 +253,32 @@ def build_tray_icon(base: Image.Image):
     return out
 
 
+def defringe_white(rgba: Image.Image) -> Image.Image:
+    """去除 AI 抠图在白底上留下的半透明白色描边（仅处理半透明边缘像素）。"""
+    im = rgba.convert("RGBA")
+    px = im.load()
+    w, h = im.size
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if 0 < a < 250:
+                af = a / 255.0
+                r = min(255, max(0, int((r - (1 - af) * 255) / af)))
+                g = min(255, max(0, int((g - (1 - af) * 255) / af)))
+                b = min(255, max(0, int((b - (1 - af) * 255) / af)))
+                px[x, y] = (r, g, b, a)
+    return im
+
+
+def is_pre_cutout(img: Image.Image) -> bool:
+    """判断输入是否已经是带透明背景的抠图结果。"""
+    if img.mode not in ("RGBA", "LA") or "A" not in img.getbands():
+        return False
+    hist = img.getchannel("A").histogram()
+    transparent = hist[0]
+    return transparent / (img.width * img.height) > 0.10
+
+
 def main():
     src = Path(sys.argv[1]) if len(sys.argv) > 1 else SRC_DEFAULT
     if not src.exists():
@@ -252,13 +287,23 @@ def main():
     if src.resolve() != SRC_DEFAULT.resolve():
         shutil.copy(src, SRC_DEFAULT)
 
-    print("1) 去背景 + 去气泡 + 保留最大主体 …")
-    cut = remove_background(Image.open(src))
-    bbox = cut.getchannel("A").getbbox()
-    if not bbox:
-        print("   失败：没有识别到主体")
-        return 1
-    cut = remove_bubble(cut)
+    opened = Image.open(src)
+    if is_pre_cutout(opened):
+        print("1) 输入已带透明通道，直接使用 AI 抠图结果 + 边缘去白边 …")
+        cut = defringe_white(opened.convert("RGBA"))
+        bbox = cut.getchannel("A").getbbox()
+        if not bbox:
+            print("   失败：没有识别到主体")
+            return 1
+        cut = cut.crop(bbox)
+    else:
+        print("1) 去背景 + 去气泡 + 保留最大主体 …")
+        cut = remove_background(opened)
+        bbox = cut.getchannel("A").getbbox()
+        if not bbox:
+            print("   失败：没有识别到主体")
+            return 1
+        cut = remove_bubble(cut)
     cut.save(ROOT / "assets" / "pet_base.png")
     print(f"   主体尺寸 {cut.width}x{cut.height} -> assets/pet_base.png")
 

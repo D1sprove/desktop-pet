@@ -60,8 +60,17 @@ class SettingsDialog(QDialog):
         self.edit_key.setPlaceholderText("sk-xxxxxxxxxxxxxxxx（填入后自动写入 .env）")
 
         self.edit_url = QLineEdit(api.get("base_url", "https://api.deepseek.com"))
-        self.edit_flash = QLineEdit(api.get("flash_model", "deepseek-chat"))
-        self.edit_pro = QLineEdit(api.get("pro_model", "deepseek-chat"))
+        self.edit_flash = QLineEdit(api.get("flash_model", "deepseek-flash"))
+        self.edit_pro = QLineEdit(api.get("pro_model", "deepseek-flash"))
+
+        self.combo_thinking = QComboBox()
+        for label, value in (("关闭思考（最快）", "disabled"),
+                             ("低强度 low", "low"),
+                             ("高强度 high", "high"),
+                             ("最高 max", "max")):
+            self.combo_thinking.addItem(label, value)
+        self.combo_thinking.setCurrentIndex(max(
+            0, self.combo_thinking.findData(str(api.get("thinking", "disabled")).lower())))
 
         self.combo_persona = QComboBox()
         for k, v in cfg["personality"]["presets"].items():
@@ -75,6 +84,7 @@ class SettingsDialog(QDialog):
         form.addRow("接口地址", self.edit_url)
         form.addRow("闲聊模型（flash）", self.edit_flash)
         form.addRow("总结模型（pro）", self.edit_pro)
+        form.addRow("思考强度", self.combo_thinking)
         form.addRow("人格", self.combo_persona)
 
         self.btn_test = QPushButton("测试连接")
@@ -136,8 +146,9 @@ class SettingsDialog(QDialog):
         cfg = copy.deepcopy(self.cfg)
         cfg["api"]["api_key"] = self.edit_key.text().strip()
         cfg["api"]["base_url"] = self.edit_url.text().strip() or "https://api.deepseek.com"
-        cfg["api"]["flash_model"] = self.edit_flash.text().strip() or "deepseek-chat"
-        cfg["api"]["pro_model"] = self.edit_pro.text().strip() or "deepseek-chat"
+        cfg["api"]["flash_model"] = self.edit_flash.text().strip() or "deepseek-flash"
+        cfg["api"]["pro_model"] = self.edit_pro.text().strip() or "deepseek-flash"
+        cfg["api"]["thinking"] = self.combo_thinking.currentData() or "disabled"
         cfg["personality"]["active"] = self.combo_persona.currentData()
         return cfg
 
@@ -156,6 +167,7 @@ class SettingsDialog(QDialog):
         self.cfg["api"]["base_url"] = cfg["api"]["base_url"]
         self.cfg["api"]["flash_model"] = cfg["api"]["flash_model"]
         self.cfg["api"]["pro_model"] = cfg["api"]["pro_model"]
+        self.cfg["api"]["thinking"] = cfg["api"]["thinking"]
         self.cfg["personality"]["active"] = cfg["personality"]["active"]
         save_config(self.cfg)
 

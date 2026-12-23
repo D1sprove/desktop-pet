@@ -48,7 +48,7 @@ python main.py
 | 模块 | 文件 | 功能 |
 |---|---|---|
 | 脚手架/配置 | `main.py` `app/utils.py` | config.yaml 加载（含 .env）、SQLite WAL 初始化、滚动日志 |
-| API 接入设置 | `app/settings.py` | 图形化填 API Key / 接口地址 / flash·pro 模型 / 人格，支持一键"测试连接"；Key 写入 .env，其余写 config.yaml |
+| API 接入设置 | `app/settings.py` | 图形化填 API Key / 接口地址 / flash·pro 模型 / 思考强度 / 人格，支持一键"测试连接"；Key 写入 .env，其余写 config.yaml |
 | 宠物窗口 | `app/pet_window.py` | 无边框/透明/置顶/不进任务栏；Alpha 遮罩实现"空白区域鼠标穿透"；拖拽 + 位置记忆；托盘菜单；独立气泡窗口（支持流式追加） |
 | 流式对话 | `app/chat.py` | openai 兼容封装 DeepSeek；QThread 流式输出 → 气泡逐字显示；flash 闲聊 / pro 摘要 |
 | 人格与上下文 | `app/chat.py` `config.yaml` | 内置 活泼/毒舌/学霸 三套 system prompt；上下文按 token 预算截断，超阈值用 pro 模型摘要压缩并持久化 |
@@ -68,8 +68,9 @@ python main.py
 api:
   base_url: "https://api.deepseek.com"
   api_key_env: "DEEPSEEK_API_KEY"   # key 存 .env，不进代码
-  flash_model: "deepseek-chat"      # 闲聊（快）
-  pro_model: "deepseek-chat"        # 摘要/抽取（可换 deepseek-reasoner）
+  flash_model: "deepseek-flash"     # 闲聊：最快档（DeepSeek V4.1 Flash）
+  pro_model: "deepseek-flash"       # 摘要/抽取：同样走快速档
+  thinking: "disabled"              # 思考强度：disabled(最快) / low / high / max
 
 personality:
   active: "lively"                  # lively / tsundere / scholar，也可自己加
@@ -133,11 +134,15 @@ desktop-pet-agent/
    python tools/gen_assets_from_image.py 你的图.png
    ```
 
-   脚本会自动：去白底 → 连通域保留最大主体（去水印/杂块）→ 去除右上角对话气泡 →
-   裁剪为 `assets/pet_base.png` → 按状态机生成 8 个状态 GIF（浮动/思考倾斜/说话压缩/跳跃/
-   抖动/打瞌睡变暗等动作）→ 生成托盘图标。
-   注意：去气泡的边界坐标是按当前这张立绘调的，换图后如残留气泡，微调
-   `remove_bubble()` 里的斜线参数即可。
+   - **输入已是透明背景 PNG**（推荐，如 `assets/source_character.png`）：脚本跳过去背，
+     直接做边缘去白边 → 裁剪为 `assets/pet_base.png` → 生成 8 个状态 GIF 与托盘图标。
+   - **输入为白底/带气泡的普通图片**：脚本自动去白底 → 连通域保留最大主体（去水印/杂块）→
+     去除右上角对话气泡 → 裁剪并生成动画。
+     注意：去气泡的边界坐标是按最初那张立绘调的，换图后如残留气泡，微调
+     `remove_bubble()` 里的斜线参数，或先用抠图工具导出透明 PNG 再运行脚本。
+
+   动画包含浮动 / 思考倾斜 / 说话压缩 / 跳跃 / 抖动 / 打瞌睡变暗等动作；GIF 采用独立透明
+   索引 + 二值透明，不会出现黑框或品红/白边。当前立绘为 AI 生成图像的优化重绘与精细抠图版本。
 
 2. **手动放 GIF/APNG**：在 `assets/animations/` 下按状态名放同名文件
    （`idle.gif`、`thinking.gif`、`speaking.gif`、`happy.gif`、`remind.gif`、

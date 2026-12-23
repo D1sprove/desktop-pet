@@ -1,6 +1,7 @@
 """桌面桌宠 Agent - 配置加载 / 日志 / SQLite(公共部分)."""
 from __future__ import annotations
 
+import copy
 import logging
 import logging.handlers
 import os
@@ -35,11 +36,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "base_url": "https://api.deepseek.com",
         "api_key_env": "DEEPSEEK_API_KEY",
         "api_key": "",              # 留空则回落到 .env / 环境变量
-        "flash_model": "deepseek-chat",       # 闲聊：快
-        "pro_model": "deepseek-chat",         # 摘要/抽取：强（可改 deepseek-reasoner）
+        "flash_model": "deepseek-flash",       # 闲聊：最快响应档（DeepSeek V4.1 Flash）
+        "pro_model": "deepseek-flash",         # 摘要/抽取：同样走快速档
+        "thinking": "disabled",                # 思考强度：disabled(最快) / low / high / max
         "timeout": 60,
         "temperature": 0.85,
-        "max_tokens": 1024,
+        "max_tokens": 512,
     },
     "personality": {
         "active": "lively",
@@ -166,6 +168,12 @@ def load_config(path: Path | str = CONFIG_PATH) -> Dict[str, Any]:
 
 
 def save_config(cfg: Dict[str, Any], path: Path | str = CONFIG_PATH) -> None:
+    # 安全：API Key 只允许存 .env / 环境变量，绝不落盘到 config.yaml。
+    # load_config() 会把 .env 的 Key 回填到内存 cfg 中，这里在写盘前强制剥离，
+    # 避免任何 save_config() 调用把真实 Key 写进被 git 跟踪的配置文件。
+    cfg = copy.deepcopy(cfg)
+    if isinstance(cfg.get("api"), dict):
+        cfg["api"]["api_key"] = ""
     with open(path, "w", encoding="utf-8") as f:
         yaml.safe_dump(cfg, f, allow_unicode=True, sort_keys=False)
 

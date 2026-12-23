@@ -1,12 +1,13 @@
 api:
   base_url: https://api.deepseek.com
   api_key_env: DEEPSEEK_API_KEY
-  api_key: ""                  # 留空：运行时自动读取 .env 中的 DEEPSEEK_API_KEY
-  flash_model: deepseek-chat
-  pro_model: deepseek-chat
+  api_key: ''
+  flash_model: deepseek-flash
+  pro_model: deepseek-flash
+  thinking: disabled
   timeout: 60
   temperature: 0.85
-  max_tokens: 1024
+  max_tokens: 512
 personality:
   active: lively
   presets:

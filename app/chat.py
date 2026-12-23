@@ -35,9 +35,10 @@ class DeepSeekClient:
         self.base_url = api.get("base_url", "https://api.deepseek.com")
         self.timeout = float(api.get("timeout", 60))
         self.temperature = float(api.get("temperature", 0.85))
-        self.max_tokens = int(api.get("max_tokens", 1024))
-        self.models = {"flash": api.get("flash_model", "deepseek-chat"),
-                       "pro": api.get("pro_model", "deepseek-chat")}
+        self.max_tokens = int(api.get("max_tokens", 512))
+        self.thinking = str(api.get("thinking", "disabled"))
+        self.models = {"flash": api.get("flash_model", "deepseek-flash"),
+                       "pro": api.get("pro_model", "deepseek-flash")}
 
     @property
     def available(self) -> bool:
@@ -50,9 +51,10 @@ class DeepSeekClient:
         self.base_url = api.get("base_url", "https://api.deepseek.com")
         self.timeout = float(api.get("timeout", 60))
         self.temperature = float(api.get("temperature", 0.85))
-        self.max_tokens = int(api.get("max_tokens", 1024))
-        self.models = {"flash": api.get("flash_model", "deepseek-chat"),
-                       "pro": api.get("pro_model", "deepseek-chat")}
+        self.max_tokens = int(api.get("max_tokens", 512))
+        self.thinking = str(api.get("thinking", "disabled"))
+        self.models = {"flash": api.get("flash_model", "deepseek-flash"),
+                       "pro": api.get("pro_model", "deepseek-flash")}
         self._client = None
 
     def _sdk(self):
@@ -64,6 +66,20 @@ class DeepSeekClient:
 
     def model_of(self, role: str = "flash") -> str:
         return self.models.get(role, self.models["flash"])
+
+    def thinking_kwargs(self) -> Dict:
+        """把思考强度映射到 DeepSeek 请求参数（经 extra_body 透传，兼容各版 SDK）。
+
+        disabled -> 关闭思考，最快响应；low/high/max -> 开启思考并指定强度。
+        """
+        mode = str(getattr(self, "thinking", "disabled") or "disabled").strip().lower()
+        if mode in ("disabled", "none", "off", "false", "0"):
+            return {"extra_body": {"thinking": {"type": "disabled"},
+                                   "reasoning_effort": "none"}}
+        if mode in ("low", "high", "max"):
+            return {"extra_body": {"thinking": {"type": "enabled"},
+                                   "reasoning_effort": mode}}
+        return {}
 
     # ---------------------------------------------------------- 非流式
     def chat_sync(self, messages: List[Dict], model_role: str = "pro",
@@ -78,6 +94,7 @@ class DeepSeekClient:
             temperature=self.temperature if temperature is None else temperature,
             max_tokens=max_tokens or self.max_tokens,
             stream=False,
+            **self.thinking_kwargs(),
         )
         self._record_usage(model, resp)
         return (resp.choices[0].message.content or "").strip()
@@ -95,6 +112,7 @@ class DeepSeekClient:
             temperature=self.temperature if temperature is None else temperature,
             max_tokens=max_tokens or self.max_tokens,
             stream=True,
+            **self.thinking_kwargs(),
         )
         usage = None
         for chunk in resp:
