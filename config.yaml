@@ -62,6 +62,21 @@ persona:
   idle_min_minutes: 2
   idle_max_minutes: 40
   quiet_hours: 23:00-07:00
+focus:
+  enabled: true
+  block_list:
+  - leagueclient.exe
+  - valorant.exe
+  - minecraft.exe
+  - genshin.exe
+  - yuanshen.exe
+  - steam.exe
+  - wegame.exe
+  - epicgameslauncher.exe
+  - bilibili.exe
+  - douyin.exe
+  cooldown_minutes: 5
+  active_hours: 08:00-23:00
 context:
   max_tokens: 6000
   keep_recent: 12

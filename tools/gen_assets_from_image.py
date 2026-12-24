@@ -43,6 +43,9 @@ STATES = {
     "break":    (8, 300, "bob"),
     "sleep":    (6, 400, "sleep"),
     "crawl":    (8, 220, "crawl"),
+    "shy":      (6, 220, "shy"),
+    "warn":     (6, 260, "warn"),
+    "rest":     (6, 500, "rest"),
 }
 
 
@@ -256,11 +259,20 @@ def _pose_sequence(state: str, poses: dict, n: int) -> list:
     wave = next((v for k, v in named.items() if "wave" in k), None)
     crawl = [v for k, v in named.items() if "crawl" in k]
     other = [v for k, v in named.items()
-             if "blink" not in k and "wave" not in k and "crawl" not in k]
+             if not any(t in k for t in ("blink", "wave", "crawl",
+                                        "shy", "warn", "rest"))]
+
+    def _pick(tag: str):
+        return next((v for k, v in named.items() if tag in k), None)
 
     if state == "crawl":
-        if crawl:
-            return [crawl[i % len(crawl)] for i in range(n)]
+        return [crawl[i % len(crawl)] for i in range(n)] if crawl else [base] * n
+    if state in ("shy", "warn", "rest"):
+        special = _pick(state)
+        if special:
+            return [special] * n
+        if state == "rest" and blink:
+            return [blink, blink, base, blink, blink, blink]
         return [base] * n
     if state == "idle":
         # 约 1.9s 周期中自然眨眼 2 帧（~0.32s），其余时间安静浮动
@@ -318,6 +330,16 @@ def build_state(base: Image.Image, state: str, n: int, dur: int, motion: str,
             f = frame(cur, dy=-abs(math.sin(t * 4 * math.pi)) * 2.2,
                       dx=math.sin(t * 2 * math.pi) * 2.0,
                       tilt=math.sin(t * 4 * math.pi) * 0.8)
+        elif motion == "shy":
+            f = frame(cur, dy=math.sin(t * 2 * math.pi) * 1.2,
+                      dx=math.sin(t * 4 * math.pi) * 1.5,
+                      tilt=math.sin(t * 4 * math.pi) * 1.0)
+        elif motion == "warn":
+            f = frame(cur, dy=-abs(math.sin(t * 2 * math.pi)) * 1.5,
+                      tilt=math.sin(t * 2 * math.pi) * 0.6)
+        elif motion == "rest":
+            f = frame(cur, dy=math.sin(t * 2 * math.pi) * 1.0,
+                      brightness=0.86)
         else:
             f = frame(cur, dy=0)
         frames.append(f)

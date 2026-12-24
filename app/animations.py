@@ -18,19 +18,20 @@ from PySide6.QtWidgets import QLabel
 from app.utils import ANIM_DIR
 
 STATES = ("idle", "thinking", "speaking", "happy", "remind", "working",
-          "break", "sleep", "crawl")
+          "break", "sleep", "crawl", "shy", "warn", "rest")
 
 # 状态显示名
 STATE_LABEL = {
     "idle": "发呆中", "thinking": "思考中", "speaking": "说话中", "happy": "开心",
     "remind": "提醒", "working": "专注中", "break": "休息中", "sleep": "打瞌睡",
-    "crawl": "爬行中",
+    "crawl": "爬行中", "shy": "害羞啦", "warn": "认真提醒", "rest": "休息中",
 }
 
 _FALLBACK_COLOR = {
     "idle": "#7FB2FF", "thinking": "#B08CFF", "speaking": "#6FD39B",
     "happy": "#FFB36F", "remind": "#FF7B7B", "working": "#4FC3F7",
     "break": "#8BE9C0", "sleep": "#8FA0B8", "crawl": "#7ED6C8",
+    "shy": "#FFA8C5", "warn": "#FF9A8B", "rest": "#A8B8E8",
 }
 
 

@@ -98,6 +98,16 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "idle_max_minutes": 40,            # 空闲太久（离开电脑）不再打扰
         "quiet_hours": "23:00-07:00",      # 安静时段
     },
+    "focus": {
+        "enabled": True,              # 自律监督：抓到娱乐软件就提醒
+        "block_list": [               # 进程名（不区分大小写），可在设置面板编辑
+            "leagueclient.exe", "valorant.exe", "minecraft.exe",
+            "genshin.exe", "yuanshen.exe", "steam.exe", "wegame.exe",
+            "epicgameslauncher.exe", "bilibili.exe", "douyin.exe",
+        ],
+        "cooldown_minutes": 5,        # 同一软件的提醒冷却，避免刷屏
+        "active_hours": "08:00-23:00",# 只在监督时段内提醒；留空表示全天
+    },
     "context": {
         "max_tokens": 6000,           # 上下文预算
         "keep_recent": 12,            # 压缩时至少保留的最近轮数

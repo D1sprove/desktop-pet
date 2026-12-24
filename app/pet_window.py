@@ -257,6 +257,9 @@ class PetWindow(QWidget):
     double_clicked = Signal()
     request_history = Signal()
     proactive_toggled = Signal(bool)
+    poked = Signal(int)             # 短按戳一戳，参数为 3 秒内连点次数
+    rest_toggled = Signal(bool)
+    focus_toggled = Signal(bool)
 
     def __init__(self, cfg: dict):
         super().__init__()
@@ -284,6 +287,11 @@ class PetWindow(QWidget):
         self._drag_offset: QPoint | None = None
         self._mask_state = None
         self._last_activity = time.time()
+        self._press_pos: QPoint | None = None
+        self._press_ts = 0.0
+        self._poke_count = 0
+        self._last_poke_ts = 0.0
+        self._rest_mode = False
 
         # 闲置边缘爬行：空闲超过阈值才启动，一有操作立刻停止
         self._crawling = False
@@ -398,7 +406,8 @@ class PetWindow(QWidget):
 
     def _check_crawl(self):
         c = self.cfg.get("pet", {}).get("crawl", {})
-        if not c.get("enabled", False) or self._crawling or self._drag_offset is not None:
+        if (not c.get("enabled", False) or self._rest_mode or self._crawling
+                or self._drag_offset is not None):
             return
         chat = getattr(self, "_chat", None)
         if chat is not None and chat.isVisible():
@@ -408,7 +417,7 @@ class PetWindow(QWidget):
             self.start_crawl()
 
     def start_crawl(self):
-        if self._crawling:
+        if self._crawling or self._rest_mode:
             return
         self._crawling = True
         self._crawl_phase = "settle"
@@ -423,6 +432,19 @@ class PetWindow(QWidget):
         self._crawl_timer.stop()
         self.engine.set_state(getattr(self, "_base_before_crawl", "idle"))
         # 不覆盖用户手动拖好并保存的位置
+
+    # ---------------------------------------------------------- 休息模式
+    def set_rest_mode(self, enabled: bool):
+        if enabled == self._rest_mode:
+            return
+        self._rest_mode = bool(enabled)
+        if self._rest_mode:
+            self.stop_crawl()
+            self._base_before_rest = self.engine._base_state
+            self.engine.set_state("rest")
+        else:
+            self.engine.set_state(getattr(self, "_base_before_rest", "idle"))
+        self.rest_toggled.emit(self._rest_mode)
 
     def _crawl_tick(self):
         if not self._crawling or self._drag_offset is not None:
@@ -476,7 +498,9 @@ class PetWindow(QWidget):
     # ---------------------------------------------------------- 交互
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
-            self._drag_offset = e.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            self._press_pos = e.globalPosition().toPoint()
+            self._press_ts = time.time()
+            self._drag_offset = self._press_pos - self.frameGeometry().topLeft()
             self.notify_input()
             e.accept()
         elif e.button() == Qt.RightButton:
@@ -490,9 +514,22 @@ class PetWindow(QWidget):
 
     def mouseReleaseEvent(self, e):
         if self._drag_offset is not None:
+            if e.button() == Qt.LeftButton and self._press_pos is not None:
+                moved = (e.globalPosition().toPoint() - self._press_pos).manhattanLength()
+                elapsed = time.time() - self._press_ts
+                if moved < 6 and elapsed < 0.45:
+                    self._do_poke()
             self._drag_offset = None
+            self._press_pos = None
             self.save_position()
         e.accept()
+
+    def _do_poke(self):
+        """短按（非拖拽）视为戳一戳，3 秒内连点会累计次数。"""
+        now = time.time()
+        self._poke_count = self._poke_count + 1 if now - self._last_poke_ts < 3.0 else 1
+        self._last_poke_ts = now
+        self.poked.emit(min(self._poke_count, 5))
 
     def mouseDoubleClickEvent(self, e):
         self.double_clicked.emit()
@@ -536,6 +573,16 @@ class PetWindow(QWidget):
         crawl.setChecked(self.crawl_enabled())
         crawl.triggered.connect(self.set_crawl_enabled)
         menu.addAction(crawl)
+        rest = QAction("🌙 休息模式（躺下休息）", self)
+        rest.setCheckable(True)
+        rest.setChecked(self._rest_mode)
+        rest.triggered.connect(lambda c: self.set_rest_mode(c))
+        menu.addAction(rest)
+        focus = QAction("🛡️ 自律监督（娱乐软件提醒）", self)
+        focus.setCheckable(True)
+        focus.setChecked(bool(self.cfg.get("focus", {}).get("enabled", True)))
+        focus.triggered.connect(self.focus_toggled.emit)
+        menu.addAction(focus)
         proactive = QAction("✨ 主动关心（数字人格）", self)
         proactive.setCheckable(True)
         proactive.setChecked(bool(self.cfg.get("persona", {}).get("proactive", True)))

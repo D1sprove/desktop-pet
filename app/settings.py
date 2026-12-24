@@ -9,9 +9,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal, Qt
-from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QMessageBox, QProgressBar,
-                               QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout,
+                               QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+                               QMessageBox, QProgressBar, QPushButton,
+                               QTextEdit, QVBoxLayout)
 
 from app.chat import DeepSeekClient
 from app.utils import ROOT_DIR, load_config, save_config
@@ -87,6 +88,26 @@ class SettingsDialog(QDialog):
         form.addRow("思考强度", self.combo_thinking)
         form.addRow("人格", self.combo_persona)
 
+        focus = cfg.get("focus", {})
+        self.chk_focus = QCheckBox("抓到娱乐软件时提醒「现在不是娱乐时间哦」")
+        self.chk_focus.setChecked(bool(focus.get("enabled", True)))
+        self.edit_block = QTextEdit()
+        self.edit_block.setFixedHeight(86)
+        self.edit_block.setPlaceholderText("每行一个进程名，例如 steam.exe")
+        self.edit_block.setPlainText("\n".join(focus.get("block_list") or []))
+        self.edit_hours = QLineEdit(str(focus.get("active_hours", "08:00-23:00")))
+        self.edit_hours.setPlaceholderText("如 08:00-23:00，留空表示全天")
+        focus_box = QGroupBox("🛡️ 自律监督名单")
+        fb = QVBoxLayout(focus_box)
+        fb.setSpacing(8)
+        fb.addWidget(self.chk_focus)
+        fb.addWidget(QLabel("监督名单（进程名，一行一个）："))
+        fb.addWidget(self.edit_block)
+        fh = QHBoxLayout()
+        fh.addWidget(QLabel("监督时段："))
+        fh.addWidget(self.edit_hours)
+        fb.addLayout(fh)
+
         self.btn_test = QPushButton("测试连接")
         self.btn_test.clicked.connect(self.test_connection)
         self.btn_save = QPushButton("保存并应用")
@@ -112,6 +133,7 @@ class SettingsDialog(QDialog):
         lay.setContentsMargins(18, 16, 18, 16)
         lay.setSpacing(12)
         lay.addLayout(form)
+        lay.addWidget(focus_box)
         lay.addWidget(self.progress)
         lay.addWidget(self.tip)
         lay.addLayout(row)
@@ -150,6 +172,11 @@ class SettingsDialog(QDialog):
         cfg["api"]["pro_model"] = self.edit_pro.text().strip() or "deepseek-flash"
         cfg["api"]["thinking"] = self.combo_thinking.currentData() or "disabled"
         cfg["personality"]["active"] = self.combo_persona.currentData()
+        cfg.setdefault("focus", {})["enabled"] = self.chk_focus.isChecked()
+        cfg["focus"]["block_list"] = [
+            line.strip().lower() for line in
+            self.edit_block.toPlainText().splitlines() if line.strip()]
+        cfg["focus"]["active_hours"] = self.edit_hours.text().strip()
         return cfg
 
     def save(self):
@@ -169,6 +196,7 @@ class SettingsDialog(QDialog):
         self.cfg["api"]["pro_model"] = cfg["api"]["pro_model"]
         self.cfg["api"]["thinking"] = cfg["api"]["thinking"]
         self.cfg["personality"]["active"] = cfg["personality"]["active"]
+        self.cfg["focus"] = cfg["focus"]
         save_config(self.cfg)
 
         # 3) 重新加载环境变量，让当前进程立刻生效

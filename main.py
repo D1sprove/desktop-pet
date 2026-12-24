@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 
 from app.chat import ChatManager, DeepSeekClient
 from app.collector import Collector, active_seconds_today
+from app.focus import FocusGuard
 from app.memory import MemoryManager
 from app.panel import DataPanel
 from app.persona import ProactiveScheduler
@@ -42,6 +43,7 @@ class PetApp:
         self.pomodoro = Pomodoro(cfg)
         self.schedule = ScheduleManager(cfg)
         self.proactive = ProactiveScheduler(cfg, self.client, self.memory)
+        self.focus_guard = FocusGuard(cfg)
 
         # ---- UI
         self.pet = PetWindow(cfg)
@@ -83,7 +85,11 @@ class PetApp:
         p.request_panel.connect(self.show_panel)
         p.request_history.connect(lambda: self.show_panel("聊天记录"))
         p.proactive_toggled.connect(self._on_proactive_toggle)
+        p.poked.connect(self._on_poke)
+        p.rest_toggled.connect(self._on_rest_toggled)
+        p.focus_toggled.connect(self._on_focus_toggle)
         self.proactive.message_ready.connect(self._on_proactive_message)
+        self.focus_guard.blocked.connect(self._on_focus_blocked)
         p.request_settings.connect(self.show_settings)
         p.request_quit.connect(self.quit)
         self.tray.messageClicked.connect(self.show_panel)
@@ -145,6 +151,7 @@ class PetApp:
         if s["active"]:
             self.pet.notify_input()
             self.proactive.note_activity()
+        self.focus_guard.check(s.get("process", ""))
 
     # ---------------------------------------------------------- 番茄钟
     def on_phase(self, phase: str, seconds: int):
@@ -194,6 +201,50 @@ class PetApp:
         s.messages.append({"role": "assistant", "content": text})
         s.persist("assistant", text)
         self.log.info("主动关心发言：%s", text[:40])
+
+    # ---------------------------------------------------------- 互动 / 自律 / 休息
+    def _on_poke(self, times: int):
+        """戳一戳：短按给害羞反应，连点有不同台词。"""
+        import random
+        if self.pet._rest_mode:
+            self.pet.say("嘘…正在休息呢，别吵我啦～", 3500)
+            return
+        if self.chat.busy:
+            return
+        if times >= 3:
+            line, state = "好啦好啦～再戳我就要撒娇了！", "shy"
+        elif times == 2:
+            line, state = "再戳一下我可要害羞咯～", "happy"
+        else:
+            line = random.choice(["哎呀，别戳啦～", "嗯？找我有什么事呀？",
+                                  "嘿嘿，被你发现我啦～", "摸摸头可以，别戳脸嘛～"])
+            state = "shy"
+        self.pet.say(line, 4000)
+        self.pet.engine.set_state(state, 1800)
+
+    def _on_rest_toggled(self, enabled: bool):
+        self.proactive.set_suppressed(enabled)
+        self.focus_guard.set_suppressed(enabled)
+        self.pet.say("晚安～我先盖好被子睡啦 🌙" if enabled
+                     else "我醒啦，继续陪你～", 5000)
+        self.log.info("休息模式 -> %s", "开" if enabled else "关")
+
+    def _on_focus_toggle(self, enabled: bool):
+        self.focus_guard.set_enabled(enabled)
+        save_config(self.cfg)
+        self.pet.say("自律监督开启～" if enabled else "自律监督已关闭～", 3500)
+        self.log.info("自律监督 -> %s", "开" if enabled else "关")
+
+    def _on_focus_blocked(self, proc: str, hit: str):
+        self.pet.engine.set_state("warn", 5000)
+        self.pet.say("现在不是娱乐时间哦～先把该做的事做完吧！", 6500)
+        try:
+            self.tray.showMessage("自律监督",
+                                  f"检测到 {proc}，现在不是娱乐时间哦～",
+                                  QSystemTrayIcon.Information, 6000)
+        except Exception:
+            pass
+        self.log.info("自律监督提醒：%s (命中 %s)", proc, hit)
 
     # ---------------------------------------------------------- 设置
     def show_settings(self):
