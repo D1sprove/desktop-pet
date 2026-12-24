@@ -229,9 +229,10 @@ def discover_poses(ref: Image.Image) -> dict:
     """
     scale = min((W - 12) / ref.width, (H - 12) / ref.height)
 
-    def _place(im: Image.Image) -> Image.Image:
-        im = im.resize((max(1, int(im.width * scale)),
-                        max(1, int(im.height * scale))), Image.LANCZOS)
+    def _place(im: Image.Image, boost: float = 1.0) -> Image.Image:
+        s = scale * boost
+        im = im.resize((max(1, int(im.width * s)),
+                        max(1, int(im.height * s))), Image.LANCZOS)
         canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         canvas.alpha_composite(im, ((W - im.width) // 2, H - im.height - 4))
         return canvas
@@ -245,7 +246,9 @@ def discover_poses(ref: Image.Image) -> dict:
             cut = defringe_white(opened.convert("RGBA"))
             bbox = cut.getchannel("A").getbbox()
             if bbox:
-                poses[p.stem.lower()] = _place(cut.crop(bbox))
+                # 躺姿为横向构图，按统一比例会偏小，单独放大以匹配其他姿势的视觉体积
+                boost = 1.45 if "rest" in p.stem.lower() else 1.0
+                poses[p.stem.lower()] = _place(cut.crop(bbox), boost)
         except Exception:
             continue
     return poses
@@ -338,8 +341,11 @@ def build_state(base: Image.Image, state: str, n: int, dur: int, motion: str,
             f = frame(cur, dy=-abs(math.sin(t * 2 * math.pi)) * 1.5,
                       tilt=math.sin(t * 2 * math.pi) * 0.6)
         elif motion == "rest":
-            f = frame(cur, dy=math.sin(t * 2 * math.pi) * 1.0,
-                      brightness=0.86)
+            # 躺下盖被子：极缓慢的呼吸起伏，营造安稳睡眠感
+            breath = math.sin(t * 2 * math.pi)
+            f = frame(cur, dy=breath * 1.2,
+                      squash=1 + 0.012 * breath,
+                      brightness=0.92)
         else:
             f = frame(cur, dy=0)
         frames.append(f)
