@@ -155,7 +155,7 @@ def chat_history_days() -> List[str]:
 
 
 def load_chat_history(day: str | None = None, keyword: str = "",
-                      limit: int = 400) -> List[Dict]:
+                      limit: int = 400, role: str | None = None) -> List[Dict]:
     """读取全量对话记录；上下文压缩只截内存，不删库，历史始终完整。"""
     sql = "SELECT id, session_id, role, content, ts FROM messages WHERE 1=1"
     args: List = []
@@ -165,6 +165,9 @@ def load_chat_history(day: str | None = None, keyword: str = "",
     if keyword:
         sql += " AND content LIKE ?"
         args.append(f"%{keyword}%")
+    if role in ("user", "assistant"):
+        sql += " AND role = ?"
+        args.append(role)
     sql += " ORDER BY id DESC LIMIT ?"
     args.append(int(limit))
     try:
@@ -192,8 +195,10 @@ class ChatSession:
         row = db.execute("SELECT * FROM sessions WHERE id=?", (self.id,)).fetchone()
         if row:
             self.summary = row["summary"] or ""
+            # 只对最近 300 条做上下文，数据库仍保留全量历史（在「聊天记录」页可回看）
             rows = db.execute(
-                "SELECT role, content FROM messages WHERE session_id=? ORDER BY id",
+                "SELECT role, content FROM (SELECT role, content, id FROM messages"
+                " WHERE session_id=? ORDER BY id DESC LIMIT 300) ORDER BY id",
                 (self.id,)).fetchall()
             self.messages = [{"role": r["role"], "content": r["content"]} for r in rows]
         else:

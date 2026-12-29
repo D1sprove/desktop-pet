@@ -188,7 +188,8 @@ class AnimationEngine(QObject):
         sleepy = idle_sec > sleep_after
 
         target = self._override or self._base_state
-        if sleepy and self._override is None:
+        # 休息模式（躺下盖被子）与爬行中的闲置行为不应被瞌睡动画覆盖
+        if sleepy and self._override is None and target not in ("rest", "crawl", "sleep"):
             target = "sleep"
         if target != self._state:
             self.apply_state(target)

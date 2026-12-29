@@ -220,5 +220,69 @@ class TestPomodoro(unittest.TestCase):
         self.assertIn("番茄钟", pm.status_text())
 
 
+class TestPolish(unittest.TestCase):
+    """完善阶段的回归测试：配置安全、记录筛选、安全闸门、素材完整。"""
+
+    def test_save_config_sanitizes(self):
+        import tempfile
+        from pathlib import Path
+        from app.utils import save_config, DEFAULT_CONFIG
+        cfg = dict(DEFAULT_CONFIG)
+        cfg["api"] = dict(DEFAULT_CONFIG["api"], api_key="sk-should-never-be-saved")
+        cfg["legacy_top_key"] = {"x": 1}
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "config.yaml"
+            save_config(cfg, p)
+            text = p.read_text(encoding="utf-8")
+            self.assertNotIn("sk-should-never-be-saved", text)
+            self.assertNotIn("legacy_top_key", text)
+            self.assertIn("api_key: ''", text)
+
+    def test_chat_history_role_filter(self):
+        from app.chat import load_chat_history
+        from app.utils import db_tx
+        tag = "unit_test_role_filter_9f2a"
+        with db_tx() as db:
+            db.execute("INSERT INTO messages(session_id, role, content, ts)"
+                       " VALUES(?,?,?,?)", ("unit", "user", tag, time.time()))
+            db.execute("INSERT INTO messages(session_id, role, content, ts)"
+                       " VALUES(?,?,?,?)", ("unit", "assistant", tag, time.time()))
+        try:
+            rows = load_chat_history(keyword=tag, role="user")
+            self.assertEqual([r["role"] for r in rows], ["user"])
+            rows = load_chat_history(keyword=tag, role="assistant")
+            self.assertEqual([r["role"] for r in rows], ["assistant"])
+        finally:
+            with db_tx() as db:
+                db.execute("DELETE FROM messages WHERE content=?", (tag,))
+
+    def test_proactive_guard(self):
+        from app.persona import in_quiet_hours, sanitize_proactive
+        import datetime
+        self.assertTrue(in_quiet_hours("23:00-07:00",
+                                       datetime.datetime(2026, 1, 1, 23, 30)))
+        self.assertTrue(in_quiet_hours("23:00-07:00",
+                                       datetime.datetime(2026, 1, 1, 2, 0)))
+        self.assertFalse(in_quiet_hours("23:00-07:00",
+                                        datetime.datetime(2026, 1, 1, 12, 0)))
+        self.assertEqual(sanitize_proactive("记得喝水哦～"), "记得喝水哦～")
+        self.assertEqual(sanitize_proactive("看 https://a.com"), "")
+        self.assertEqual(sanitize_proactive("你的 sk-abc 密钥"), "")
+
+    def test_assets_complete(self):
+        from app.animations import STATES
+        from app.utils import ANIM_DIR, ASSETS_DIR
+        for s in STATES:
+            self.assertTrue((ANIM_DIR / f"{s}.gif").exists(), f"缺 {s}.gif")
+        self.assertTrue((ASSETS_DIR / "poses" / "pose_rest.png").exists())
+
+    def test_behavior_config_keys(self):
+        from app.utils import DEFAULT_CONFIG
+        self.assertIn("opacity", DEFAULT_CONFIG["pet"])
+        self.assertIn("crawl", DEFAULT_CONFIG["pet"])
+        self.assertIn("quiet_hours", DEFAULT_CONFIG["persona"])
+        self.assertIn("active_hours", DEFAULT_CONFIG["focus"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

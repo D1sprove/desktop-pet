@@ -199,8 +199,10 @@ def save_config(cfg: Dict[str, Any], path: Path | str = CONFIG_PATH) -> None:
     cfg = copy.deepcopy(cfg)
     if isinstance(cfg.get("api"), dict):
         cfg["api"]["api_key"] = ""
+    # 只写默认配置认可的顶层键，顺带清掉历史遗留的重复/废弃键
+    clean = {k: v for k, v in cfg.items() if k in DEFAULT_CONFIG}
     with open(path, "w", encoding="utf-8") as f:
-        yaml.safe_dump(cfg, f, allow_unicode=True, sort_keys=False)
+        yaml.safe_dump(clean, f, allow_unicode=True, sort_keys=False)
 
 
 # ---------------------------------------------------------------- 日志

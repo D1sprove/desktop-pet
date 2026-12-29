@@ -99,6 +99,8 @@ class DataPanel(QWidget):
         self.pomodoro = pomodoro
         self.schedule = schedule
         self.store = MemoryStore()
+        self.status_cb = None
+        self.clear_chat_cb = None
 
         self.setWindowTitle("桌宠 · 数据面板")
         self.resize(520, 620)
@@ -186,17 +188,27 @@ class DataPanel(QWidget):
 
         c4, l4 = self._card("当前状态")
         self.lbl_status = QLabel("--")
+        self.lbl_status.setWordWrap(True)
         self.lbl_status.setStyleSheet("color:#5b6b82;font-size:12px;")
         l4.addWidget(self.lbl_status)
-        btn_set = QPushButton("⚙️ API 设置（Key / 模型）")
-        btn_set.setStyleSheet(
-            "QPushButton{background:#ffffff;border:1px solid #c9d8ee;border-radius:10px;"
-            "padding:8px 14px;color:#1e2733;}"
-            "QPushButton:hover{background:#eef4ff;}")
+        btn_row = QHBoxLayout()
+        btn_set = QPushButton("⚙️ 设置")
+        btn_rest = QPushButton("🌙 休息模式")
+        for b in (btn_set, btn_rest):
+            b.setStyleSheet(
+                "QPushButton{background:#ffffff;border:1px solid #c9d8ee;border-radius:10px;"
+                "padding:8px 14px;color:#1e2733;}"
+                "QPushButton:hover{background:#eef4ff;}")
         btn_set.clicked.connect(lambda: self.settings_cb and self.settings_cb())
-        l4.addWidget(btn_set)
+        btn_rest.clicked.connect(self.on_rest_toggle)
+        btn_row.addWidget(btn_set)
+        btn_row.addWidget(btn_rest)
+        btn_row.addStretch(1)
+        l4.addLayout(btn_row)
         lay.addWidget(c4)
         self.settings_cb = None
+        self.rest_cb = None
+        self.btn_rest = btn_rest
 
         lay.addStretch(1)
         return w
@@ -211,18 +223,30 @@ class DataPanel(QWidget):
         bar = QHBoxLayout()
         self.chat_day = QComboBox()
         self.chat_day.addItem("全部日期", None)
+        self.chat_role = QComboBox()
+        for label, role in (("全部角色", None), ("只看我", "user"), ("只看桌宠", "assistant")):
+            self.chat_role.addItem(label, role)
         self.chat_search = QLineEdit()
         self.chat_search.setPlaceholderText("搜索聊天内容…")
         self.chat_search.setClearButtonEnabled(True)
+        bar.addWidget(self.chat_day, 1)
+        bar.addWidget(self.chat_role, 1)
+        bar.addWidget(self.chat_search, 2)
+        lay.addLayout(bar)
+
+        bar2 = QHBoxLayout()
         b_ref = QPushButton("刷新")
         b_ref.clicked.connect(self.refresh_chat)
-        b_exp = QPushButton("导出")
+        b_exp = QPushButton("导出 JSON")
         b_exp.clicked.connect(self.export_chat)
-        bar.addWidget(self.chat_day, 1)
-        bar.addWidget(self.chat_search, 2)
-        bar.addWidget(b_ref)
-        bar.addWidget(b_exp)
-        lay.addLayout(bar)
+        b_md = QPushButton("导出 Markdown")
+        b_md.clicked.connect(self.export_chat_md)
+        b_clr = QPushButton("清空当前会话")
+        b_clr.clicked.connect(self.on_clear_chat)
+        for b in (b_ref, b_exp, b_md, b_clr):
+            bar2.addWidget(b)
+        bar2.addStretch(1)
+        lay.addLayout(bar2)
 
         self.chat_view = QTextEdit()
         self.chat_view.setReadOnly(True)
@@ -233,6 +257,7 @@ class DataPanel(QWidget):
         lay.addWidget(self.chat_count)
 
         self.chat_day.currentIndexChanged.connect(self.refresh_chat)
+        self.chat_role.currentIndexChanged.connect(self.refresh_chat)
         self._chat_search_timer = QTimer(self)
         self._chat_search_timer.setSingleShot(True)
         self._chat_search_timer.setInterval(250)
@@ -260,7 +285,8 @@ class DataPanel(QWidget):
             self._load_chat_days()
             day = self.chat_day.currentData()
             kw = self.chat_search.text().strip()
-            rows = load_chat_history(day, kw, limit=400)
+            rows = load_chat_history(day, kw, limit=400,
+                                     role=self.chat_role.currentData())
             parts = []
             for r in rows:
                 mine = r["role"] == "user"
@@ -283,17 +309,45 @@ class DataPanel(QWidget):
         except Exception:
             pass
 
+    def _chat_rows_for_export(self):
+        return load_chat_history(self.chat_day.currentData(),
+                                 self.chat_search.text().strip(), limit=10000,
+                                 role=self.chat_role.currentData())
+
     def export_chat(self):
         path = self._save_path("chat_history", "json")
         if not path:
             return
-        rows = load_chat_history(self.chat_day.currentData(),
-                                 self.chat_search.text().strip(), limit=10000)
+        rows = self._chat_rows_for_export()
         data = [{"time": datetime.fromtimestamp(r["ts"]).strftime("%Y-%m-%d %H:%M:%S"),
                  "role": r["role"], "content": r["content"]} for r in rows]
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
         QMessageBox.information(self, "导出成功", f"{len(data)} 条对话 -> {path}")
+
+    def export_chat_md(self):
+        path = self._save_path("chat_history", "md")
+        if not path:
+            return
+        rows = self._chat_rows_for_export()
+        lines = ["# 桌宠聊天记录", ""]
+        for r in rows:
+            t = datetime.fromtimestamp(r["ts"]).strftime("%Y-%m-%d %H:%M")
+            who = "我" if r["role"] == "user" else "桌宠"
+            lines.append(f"**{who}** · {t}\n\n{r['content']}\n")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines))
+        QMessageBox.information(self, "导出成功", f"{len(rows)} 条对话 -> {path}")
+
+    def on_clear_chat(self):
+        if QMessageBox.question(
+                self, "清空当前会话",
+                "确定清空当前对话上下文吗？\n"
+                "这会删除数据库中的全部聊天记录，且不可恢复。") != QMessageBox.Yes:
+            return
+        if self.clear_chat_cb:
+            self.clear_chat_cb()
+        self.refresh_chat()
 
     def show_tab(self, name: str):
         for i in range(self.tabs.count()):
@@ -371,10 +425,40 @@ class DataPanel(QWidget):
         self.pomo_log.setEditTriggers(QAbstractItemView.NoEditTriggers)
         lay.addWidget(self.pomo_log)
 
-        self.rem_text = QTextEdit()
-        self.rem_text.setReadOnly(True)
-        self.rem_text.setPlaceholderText("暂无提醒")
-        lay.addWidget(self.rem_text)
+        rem_card, rl = self._card("自定义提醒")
+        r1 = QHBoxLayout()
+        self.rem_kind = QComboBox()
+        self.rem_kind.addItem("每日定时", "daily")
+        self.rem_kind.addItem("N 分钟后", "in")
+        self.rem_time = QLineEdit("09:00")
+        self.rem_time.setFixedWidth(90)
+        self.rem_title = QLineEdit()
+        self.rem_title.setPlaceholderText("提醒标题，如：交作业")
+        b_add = QPushButton("添加提醒")
+        b_add.clicked.connect(self.on_add_reminder)
+        r1.addWidget(self.rem_kind)
+        r1.addWidget(self.rem_time)
+        r1.addWidget(self.rem_title, 1)
+        r1.addWidget(b_add)
+        rl.addLayout(r1)
+
+        self.rem_body = QLineEdit()
+        self.rem_body.setPlaceholderText("提醒内容（可选）")
+        rl.addWidget(self.rem_body)
+
+        self.rem_table = QTableWidget(0, 3)
+        self.rem_table.setHorizontalHeaderLabels(["类型", "时间", "标题"])
+        self.rem_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.rem_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.rem_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.rem_table.setMaximumHeight(140)
+        rl.addWidget(self.rem_table)
+        b_del = QPushButton("删除选中提醒")
+        b_del.clicked.connect(self.on_delete_reminder)
+        rl.addWidget(b_del)
+        lay.addWidget(rem_card)
+        self._reminder_ids = []
+        self.say_cb = None
         return w
 
     def _build_export(self):
@@ -433,8 +517,14 @@ class DataPanel(QWidget):
         try:
             from app.settings import env_status_text
             cs = category_stats()
+            state_txt, resting = (self.status_cb() if self.status_cb
+                                  else ("--", False))
+            self.btn_rest.setText("☀️ 结束休息" if resting else "🌙 休息模式")
             self.lbl_status.setText(
-                f"人格：{self.cfg['personality']['presets'][self.cfg['personality']['active']]['name']}"
+                f"桌宠状态：{state_txt}"
+                f" ｜ 自律监督：{'开' if self.cfg.get('focus', {}).get('enabled', True) else '关'}"
+                f" ｜ 爬行：{'开' if self.cfg.get('pet', {}).get('crawl', {}).get('enabled', True) else '关'}"
+                f"\n人格：{self.cfg['personality']['presets'][self.cfg['personality']['active']]['name']}"
                 f" ｜ 模型：{self.cfg['api']['flash_model']}"
                 f" ｜ API：{env_status_text()}"
                 f"\n采样间隔：{self.cfg['collector']['interval_seconds']}s"
@@ -469,15 +559,71 @@ class DataPanel(QWidget):
         except Exception:
             pass
         try:
-            rs = self.schedule.list_reminders()
-            self.rem_text.setPlainText(
-                "\n".join(f"{'每天' if r['repeat']=='daily' else '一次'} "
-                          f"{r['hhmm'] or datetime.fromtimestamp(r['trigger_at']).strftime('%m-%d %H:%M')}"
-                          f"  {r['title']}" for r in rs) or "暂无提醒")
+            self.refresh_reminders()
         except Exception:
             pass
 
     # ---------------------------------------------------------- 动作
+    def on_rest_toggle(self):
+        if self.rest_cb:
+            self.rest_cb()
+        self.refresh()
+
+    def refresh_reminders(self):
+        rs = self.schedule.list_reminders()
+        self._reminder_ids = [r["id"] for r in rs]
+        self.rem_table.setRowCount(len(rs))
+        for i, r in enumerate(rs):
+            if r["repeat"] == "daily":
+                kind, when = "每天", r["hhmm"] or "--"
+            else:
+                kind = "一次"
+                when = datetime.fromtimestamp(
+                    float(r["trigger_at"] or 0)).strftime("%m-%d %H:%M")
+            self.rem_table.setItem(i, 0, QTableWidgetItem(kind))
+            self.rem_table.setItem(i, 1, QTableWidgetItem(when))
+            self.rem_table.setItem(i, 2, QTableWidgetItem(r["title"] or ""))
+
+    def on_add_reminder(self):
+        title = self.rem_title.text().strip()
+        if not title:
+            QMessageBox.warning(self, "缺少标题", "请填写提醒标题。")
+            return
+        body = self.rem_body.text().strip()
+        spec = self.rem_time.text().strip()
+        try:
+            if self.rem_kind.currentData() == "daily":
+                if ":" not in spec:
+                    raise ValueError("每日提醒时间需为 HH:MM，例如 09:00")
+                h, m = (int(x) for x in spec.split(":", 1))
+                if not (0 <= h < 24 and 0 <= m < 60):
+                    raise ValueError("时间超出范围")
+                self.schedule.add_daily(f"{h:02d}:{m:02d}", title, body)
+                when = f"{h:02d}:{m:02d}"
+            else:
+                mins = float(spec)
+                if mins <= 0:
+                    raise ValueError("分钟数需大于 0")
+                self.schedule.add_in(mins, title, body)
+                when = f"{mins:g} 分钟后"
+        except Exception as e:
+            QMessageBox.warning(self, "时间格式不对", str(e))
+            return
+        self.rem_title.clear()
+        self.rem_body.clear()
+        self.refresh_reminders()
+        if self.say_cb:
+            self.say_cb(f"好～已设好提醒「{title}」（{when}）")
+
+    def on_delete_reminder(self):
+        row = self.rem_table.currentRow()
+        ids = getattr(self, "_reminder_ids", [])
+        if row < 0 or row >= len(ids):
+            QMessageBox.information(self, "未选择", "请先选中一条提醒。")
+            return
+        self.schedule.delete_reminder(ids[row])
+        self.refresh_reminders()
+
     def on_extract(self):
         if self.extract_cb:
             self.extract_cb()

@@ -443,6 +443,7 @@ class PetWindow(QWidget):
             self._base_before_rest = self.engine._base_state
             self.engine.set_state("rest")
         else:
+            self.engine.notify_input()
             self.engine.set_state(getattr(self, "_base_before_rest", "idle"))
         self.rest_toggled.emit(self._rest_mode)
 
@@ -620,7 +621,9 @@ class PetWindow(QWidget):
         self.bubble.append_text(delta)
 
     def stream_end(self):
+        # 立即切回基础状态，避免回复失败/结束后仍停在「说话中」直到下一次 tick
         self.engine.set_base_state("idle")
+        self.engine.apply_state("idle", force=True)
         self.bubble._hide_timer.start(
             int(self.cfg.get("ui", {}).get("bubble_duration_ms", 9000)))
 

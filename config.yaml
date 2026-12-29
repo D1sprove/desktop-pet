@@ -146,11 +146,3 @@ logging:
   level: INFO
   max_bytes: 1048576
   backup_count: 3
-sleep_after_minutes: 30
-mouse_transparent: true
-crawl:
-  enabled: true
-  idle_minutes: 5
-  speed: 14
-  zone: bottom
-  margin: 8

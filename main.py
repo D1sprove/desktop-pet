@@ -50,6 +50,10 @@ class PetApp:
         self.panel = DataPanel(cfg, self.pomodoro, self.schedule)
         self.panel.extract_cb = self._extract_now
         self.panel.settings_cb = self.show_settings
+        self.panel.rest_cb = lambda: self.pet.set_rest_mode(not self.pet._rest_mode)
+        self.panel.status_cb = lambda: (self.pet.status_text(), self.pet._rest_mode)
+        self.panel.clear_chat_cb = self._clear_chat
+        self.panel.say_cb = lambda text: self.pet.say(text, 3500)
         self.tray = build_tray(self.pet, self.quit)
 
         self._last_sample = {}
@@ -90,6 +94,7 @@ class PetApp:
         p.focus_toggled.connect(self._on_focus_toggle)
         self.proactive.message_ready.connect(self._on_proactive_message)
         self.focus_guard.blocked.connect(self._on_focus_blocked)
+        self.memory.extracted.connect(self._on_memory_extracted)
         p.request_settings.connect(self.show_settings)
         p.request_quit.connect(self.quit)
         self.tray.messageClicked.connect(self.show_panel)
@@ -142,8 +147,15 @@ class PetApp:
 
     def _extract_now(self):
         self.memory.extract_now(self.chat.session.tail_text(24))
-        self.memory.extracted.connect(
-            lambda n, items: QTimer.singleShot(1500, self.panel.refresh))
+
+    def _on_memory_extracted(self, n: int, items):
+        if n:
+            QTimer.singleShot(1500, self.panel.refresh)
+
+    def _clear_chat(self):
+        self.chat.session.clear()
+        self.pet.say("聊天记录已清空，我们重新开始吧～", 4000)
+        self.log.info("聊天记录已清空")
 
     # ---------------------------------------------------------- 采集
     def on_sample(self, s: dict):
@@ -258,7 +270,16 @@ class PetApp:
         self.cfg.update(new_cfg)
         self.client.reload()
         self.chat.set_personality(self.cfg["personality"]["active"])
-        self.pet.say("API 已配好，来聊两句吧～" if self.client.available
+        # 同步运行时开关（这些对象缓存了 enabled / 掩码等状态，不能只靠共享 cfg）
+        self.focus_guard.set_enabled(bool(self.cfg.get("focus", {}).get("enabled", True)))
+        self.proactive.set_enabled(bool(self.cfg.get("persona", {}).get("proactive", True)))
+        pc = self.cfg.get("pet", {})
+        self.pet.setWindowOpacity(float(pc.get("opacity", 1.0)))
+        self.pet.set_mouse_transparent(bool(pc.get("mouse_transparent", True)))
+        self.pet.set_crawl_enabled(bool(pc.get("crawl", {}).get("enabled", True)))
+        self.pet.engine.apply_state(self.pet.engine.state, force=True)
+        self._refresh_context()
+        self.pet.say("设置已保存，来聊两句吧～" if self.client.available
                      else "已保存，但仍未检测到 Key（离线模式）", 6000)
         self.log.info("设置已保存，API 可用：%s", self.client.available)
 
@@ -414,9 +435,22 @@ def selftest(cfg: dict) -> int:
     pm.pause()
 
     # 动画素材
-    from app.utils import ANIM_DIR
+    import re
+    from app.utils import ANIM_DIR, ASSETS_DIR, CONFIG_PATH
+    from app.animations import STATES
     gifs = sorted(p.name for p in ANIM_DIR.glob("*.gif"))
-    check("动画素材", len(gifs) >= 7, f"{gifs}")
+    missing_gifs = [f"{s}.gif" for s in STATES if not (ANIM_DIR / f"{s}.gif").exists()]
+    check("12 状态动画素材齐全", not missing_gifs,
+          f"缺 {missing_gifs}" if missing_gifs else f"{len(gifs)} 个")
+    check("休息睡觉专用立绘", (ASSETS_DIR / "poses" / "pose_rest.png").exists())
+
+    # 配置文件整洁度 / 密钥安全
+    raw_cfg = CONFIG_PATH.read_text(encoding="utf-8") if CONFIG_PATH.exists() else ""
+    top_keys = [m.group(1) for line in raw_cfg.splitlines()
+                if (m := re.match(r"^([A-Za-z_][A-Za-z0-9_]*):", line))]
+    dup = sorted({k for k in top_keys if top_keys.count(k) > 1})
+    check("配置无重复顶层键", not dup, f"重复 {dup}" if dup else "")
+    check("配置文件无真实 Key", "sk-" not in raw_cfg)
 
     # 模型 / Key
     check("配置加载", bool(cfg["api"]["flash_model"]))

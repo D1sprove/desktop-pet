@@ -12,7 +12,8 @@ from PySide6.QtCore import QThread, Signal, Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout,
                                QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                                QMessageBox, QProgressBar, QPushButton,
-                               QTextEdit, QVBoxLayout)
+                               QScrollArea, QSlider, QSpinBox, QTextEdit,
+                               QVBoxLayout, QWidget)
 
 from app.chat import DeepSeekClient
 from app.utils import ROOT_DIR, load_config, save_config
@@ -108,6 +109,78 @@ class SettingsDialog(QDialog):
         fh.addWidget(self.edit_hours)
         fb.addLayout(fh)
 
+        # 外观与行为：把原本只能手改 config.yaml 的开关全部搬进界面
+        pc = cfg.get("pet", {})
+        crawl = pc.get("crawl", {})
+        persona = cfg.get("persona", {})
+        opacity_pct = int(round(float(pc.get("opacity", 1.0)) * 100))
+        self.sld_opacity = QSlider(Qt.Horizontal)
+        self.sld_opacity.setRange(40, 100)
+        self.sld_opacity.setValue(opacity_pct)
+        self.lbl_opacity = QLabel(f"{opacity_pct}%")
+        self.sld_opacity.valueChanged.connect(
+            lambda v: self.lbl_opacity.setText(f"{v}%"))
+        op_row = QHBoxLayout()
+        op_row.addWidget(self.sld_opacity, 1)
+        op_row.addWidget(self.lbl_opacity)
+
+        self.spin_idle_fps = QSpinBox()
+        self.spin_idle_fps.setRange(1, 10)
+        self.spin_idle_fps.setValue(int(pc.get("idle_fps", 3)))
+        self.spin_active_fps = QSpinBox()
+        self.spin_active_fps.setRange(4, 30)
+        self.spin_active_fps.setValue(int(pc.get("active_fps", 12)))
+        fps_row = QHBoxLayout()
+        fps_row.addWidget(QLabel("待机帧率"))
+        fps_row.addWidget(self.spin_idle_fps)
+        fps_row.addSpacing(12)
+        fps_row.addWidget(QLabel("互动帧率"))
+        fps_row.addWidget(self.spin_active_fps)
+        fps_row.addStretch(1)
+
+        self.chk_passthrough = QCheckBox("空白区域鼠标穿透")
+        self.chk_passthrough.setChecked(bool(pc.get("mouse_transparent", True)))
+
+        self.chk_crawl = QCheckBox("闲置时沿屏幕边缘缓慢爬行")
+        self.chk_crawl.setChecked(bool(crawl.get("enabled", True)))
+        self.spin_crawl_idle = QSpinBox()
+        self.spin_crawl_idle.setRange(1, 60)
+        self.spin_crawl_idle.setValue(int(crawl.get("idle_minutes", 5)))
+        crawl_row = QHBoxLayout()
+        crawl_row.addWidget(self.chk_crawl)
+        crawl_row.addStretch(1)
+        crawl_row.addWidget(QLabel("空闲"))
+        crawl_row.addWidget(self.spin_crawl_idle)
+        crawl_row.addWidget(QLabel("分钟"))
+
+        self.chk_proactive = QCheckBox("轻度空闲时主动关心一句")
+        self.chk_proactive.setChecked(bool(persona.get("proactive", True)))
+        self.spin_proactive = QSpinBox()
+        self.spin_proactive.setRange(5, 120)
+        self.spin_proactive.setValue(int(persona.get("proactive_interval_minutes", 25)))
+        pro_row = QHBoxLayout()
+        pro_row.addWidget(self.chk_proactive)
+        pro_row.addStretch(1)
+        pro_row.addWidget(QLabel("间隔"))
+        pro_row.addWidget(self.spin_proactive)
+        pro_row.addWidget(QLabel("分钟"))
+
+        self.edit_quiet = QLineEdit(str(persona.get("quiet_hours", "23:00-07:00")))
+        quiet_row = QHBoxLayout()
+        quiet_row.addWidget(QLabel("安静时段（不打扰）"))
+        quiet_row.addWidget(self.edit_quiet)
+
+        appearance_box = QGroupBox("🎨 外观与行为")
+        ab = QVBoxLayout(appearance_box)
+        ab.setSpacing(8)
+        ab.addWidget(QLabel("不透明度："))
+        ab.addLayout(op_row)
+        ab.addLayout(fps_row)
+        ab.addWidget(self.chk_passthrough)
+        ab.addLayout(crawl_row)
+        ab.addLayout(pro_row)
+        ab.addLayout(quiet_row)
+
         self.btn_test = QPushButton("测试连接")
         self.btn_test.clicked.connect(self.test_connection)
         self.btn_save = QPushButton("保存并应用")
@@ -129,13 +202,25 @@ class SettingsDialog(QDialog):
         row.addWidget(btn_cancel)
         row.addWidget(self.btn_save)
 
+        content = QWidget()
+        cb = QVBoxLayout(content)
+        cb.setContentsMargins(0, 0, 0, 0)
+        cb.setSpacing(10)
+        cb.addLayout(form)
+        cb.addWidget(focus_box)
+        cb.addWidget(appearance_box)
+        cb.addWidget(self.progress)
+        cb.addWidget(self.tip)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setWidget(content)
+
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 16)
         lay.setSpacing(12)
-        lay.addLayout(form)
-        lay.addWidget(focus_box)
-        lay.addWidget(self.progress)
-        lay.addWidget(self.tip)
+        lay.addWidget(scroll, 1)
         lay.addLayout(row)
 
         self._worker = None
@@ -177,6 +262,18 @@ class SettingsDialog(QDialog):
             line.strip().lower() for line in
             self.edit_block.toPlainText().splitlines() if line.strip()]
         cfg["focus"]["active_hours"] = self.edit_hours.text().strip()
+        pc = cfg.setdefault("pet", {})
+        pc["opacity"] = round(self.sld_opacity.value() / 100.0, 2)
+        pc["idle_fps"] = self.spin_idle_fps.value()
+        pc["active_fps"] = self.spin_active_fps.value()
+        pc["mouse_transparent"] = self.chk_passthrough.isChecked()
+        cr = pc.setdefault("crawl", {})
+        cr["enabled"] = self.chk_crawl.isChecked()
+        cr["idle_minutes"] = self.spin_crawl_idle.value()
+        pr = cfg.setdefault("persona", {})
+        pr["proactive"] = self.chk_proactive.isChecked()
+        pr["proactive_interval_minutes"] = self.spin_proactive.value()
+        pr["quiet_hours"] = self.edit_quiet.text().strip() or "23:00-07:00"
         return cfg
 
     def save(self):
@@ -197,6 +294,8 @@ class SettingsDialog(QDialog):
         self.cfg["api"]["thinking"] = cfg["api"]["thinking"]
         self.cfg["personality"]["active"] = cfg["personality"]["active"]
         self.cfg["focus"] = cfg["focus"]
+        self.cfg["pet"] = cfg["pet"]
+        self.cfg["persona"] = cfg["persona"]
         save_config(self.cfg)
 
         # 3) 重新加载环境变量，让当前进程立刻生效
