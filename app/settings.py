@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QThread, Signal, Qt
+from PySide6.QtCore import QEvent, QObject, QThread, Signal, Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout,
                                QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                                QMessageBox, QProgressBar, QPushButton,
@@ -108,6 +108,27 @@ class _TestWorker(QThread):
             self.done.emit(True, (text or "").strip()[:40] or "连接成功")
         except Exception as e:
             self.done.emit(False, str(e)[:200])
+
+
+class _WheelScrollGuard(QObject):
+    """设置页里的数值控件不响应滚轮改值：把滚轮转交给外层滚动区域翻页。
+
+    QComboBox / QSpinBox / QSlider 默认在获得焦点时滚轮会直接改选项或数值，
+    翻设置页时鼠标经过它们很容易误改，所以统一拦截并改为滚动页面。
+    """
+
+    def __init__(self, scroll_area, parent=None):
+        super().__init__(parent)
+        self._scroll = scroll_area
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Wheel:
+            dy = event.angleDelta().y() or event.pixelDelta().y()
+            if dy:
+                sb = self._scroll.verticalScrollBar()
+                sb.setValue(sb.value() - int(round(dy * 0.5)))
+            return True
+        return False
 
 
 class SettingsDialog(QDialog):
@@ -330,6 +351,15 @@ class SettingsDialog(QDialog):
         lay.setSpacing(12)
         lay.addWidget(scroll, 1)
         lay.addLayout(row)
+
+        # 滚轮只翻设置页，不顺手改数值 / 下拉选项（避免误调整）
+        self._wheel_guard = _WheelScrollGuard(scroll, self)
+        for w in (self.combo_thinking, self.combo_persona, self.combo_anim,
+                  self.sld_opacity, self.spin_idle_fps, self.spin_active_fps,
+                  self.spin_crawl_idle, self.spin_proactive,
+                  self.spin_chat_autoclose):
+            w.setFocusPolicy(Qt.StrongFocus)
+            w.installEventFilter(self._wheel_guard)
 
         self._worker = None
 
