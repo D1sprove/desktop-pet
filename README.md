@@ -4,6 +4,8 @@
 
 > 技术栈：Python 3.10+ / PySide6 / openai 兼容 SDK(DeepSeek) / psutil / pynput / APScheduler / PyYAML / SQLite(WAL)
 
+> 🎨 **项目介绍页**：用浏览器打开仓库里的 [`intro.html`](intro.html)（页面自包含样式，直接引用 `assets/animations/hd/*.gif`），可交互预览 12 种动画状态、功能亮点、快速开始与架构说明。
+
 ---
 
 ## 一、快速开始
