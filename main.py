@@ -259,10 +259,20 @@ class PetApp:
             pass
         self.log.info("自律监督提醒：%s (命中 %s)", proc, hit)
 
+    def _test_focus(self, cfg: dict):
+        """设置面板「测试监督提醒」：用当前表单值模拟一次，并真的弹一次提醒。"""
+        from app.settings import simulate_focus_check
+        ok, msg, proc, hit = simulate_focus_check(cfg)
+        if ok:
+            self._on_focus_blocked(proc, f"{hit}（测试）")
+        else:
+            self.log.info("自律监督测试未触发：%s", msg.replace("\n", " "))
+        return ok, msg
+
     # ---------------------------------------------------------- 设置
     def show_settings(self):
         from app.settings import SettingsDialog
-        dlg = SettingsDialog(self.cfg, None)
+        dlg = SettingsDialog(self.cfg, None, focus_tester=self._test_focus)
         if not dlg.exec():
             return
         new_cfg = getattr(dlg, "saved_cfg", None) or load_config()

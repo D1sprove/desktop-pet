@@ -49,8 +49,8 @@ python main.py
 | 模块 | 文件 | 功能 |
 |---|---|---|
 | 脚手架/配置 | `main.py` `app/utils.py` | config.yaml 加载（含 .env）、SQLite WAL 初始化、滚动日志；保存时自动剥离 API Key 与废弃顶层键 |
-| API 接入设置 | `app/settings.py` | 图形化填 API Key / 接口地址 / flash·pro 模型 / 思考强度 / 人格；一键"测试连接"；自律监督名单编辑；外观与行为（不透明度、动画质量、帧率、鼠标穿透、爬行、主动关心、安静时段） |
-| 宠物窗口 | `app/pet_window.py` | 无边框/透明/置顶/不进任务栏；Alpha 遮罩实现"空白区域鼠标穿透"；拖拽 + 位置记忆；托盘菜单；独立气泡窗口（支持流式追加）；圆角多行自适应聊天卡片 |
+| API 接入设置 | `app/settings.py` | 图形化填 API Key / 接口地址 / flash·pro 模型 / 思考强度 / 人格；一键"测试连接"；自律监督名单编辑 + 「🧪 测试监督提醒」一键模拟；外观与行为（不透明度、动画质量、帧率、聊天框自动收起秒数、鼠标穿透、爬行、主动关心、安静时段） |
+| 宠物窗口 | `app/pet_window.py` | 无边框/透明/置顶/不进任务栏；Alpha 遮罩实现"空白区域鼠标穿透"；拖拽 + 位置记忆；托盘菜单；独立气泡窗口（支持流式追加）；圆角多行自适应聊天卡片（无操作 30 秒自动收起，打字自动重新计时） |
 | 流式对话 | `app/chat.py` | openai 兼容封装 DeepSeek；QThread 流式输出 → 气泡逐字显示；flash 闲聊 / pro 摘要；离线兜底回复 |
 | 人格与上下文 | `app/chat.py` `config.yaml` | 内置 活泼/毒舌/学霸 三套 system prompt；上下文按 token 预算截断，超阈值用 pro 模型摘要压缩并持久化 |
 | 长期记忆 | `app/memory.py` | 记忆表（偏好/事实/禁忌）；每 N 轮后台交给 pro 模型抽取偏好；新对话按关键词召回记忆拼入 system |
@@ -103,6 +103,7 @@ focus:                              # 自律监督
   cooldown_minutes: 5
   active_hours: "08:00-23:00"
 
+ui: { bubble_duration_ms: 9000, chat_autoclose_seconds: 30 }   # 聊天输入框无操作自动收起（秒）
 collector: { interval_seconds: 10, batch_size: 12, idle_threshold_seconds: 120 }
 schedule:  { remind_before_minutes: 15 }
 pomodoro:  { work_minutes: 25, break_minutes: 5, cycles_before_long_break: 4 }

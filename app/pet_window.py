@@ -145,6 +145,7 @@ class ChatInputWindow(QWidget):
 
     def __init__(self, cfg: dict, parent=None):
         super().__init__(parent)
+        self.cfg = cfg
         self.setWindowFlags(
             Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool |
             Qt.NoDropShadowWindowHint
@@ -164,7 +165,13 @@ class ChatInputWindow(QWidget):
         self.edit.textChanged.connect(self._auto_resize)
         self.edit.installEventFilter(self)
 
-        tip = QLabel("Enter 发送 · Shift+Enter 换行")
+        # 无操作自动收起：弹出后计时，打字会重新计时，避免打断输入
+        self._autoclose = QTimer(self)
+        self._autoclose.setSingleShot(True)
+        self._autoclose.timeout.connect(self._on_autoclose)
+        self.edit.textChanged.connect(self._arm_autoclose)
+
+        tip = QLabel("Enter 发送 · Shift+Enter 换行 · 静置会自动收起")
         tip.setStyleSheet("color:#8a97ab;font-size:10px;background:transparent;")
         btn_hist = QPushButton("📜 聊天记录")
         btn_hist.setCursor(Qt.PointingHandCursor)
@@ -244,6 +251,27 @@ class ChatInputWindow(QWidget):
         self.raise_()
         self.activateWindow()
         self.edit.setFocus()
+        self._arm_autoclose()
+
+    # ---------------------------------------------------------- 自动收起
+    def _autoclose_seconds(self) -> int:
+        try:
+            val = int(self.cfg.get("ui", {}).get("chat_autoclose_seconds", 30))
+        except Exception:
+            val = 30
+        return max(3, val)
+
+    def _arm_autoclose(self, *_args):
+        if self.isVisible():
+            self._autoclose.start(self._autoclose_seconds() * 1000)
+
+    def _on_autoclose(self):
+        if self.isVisible():
+            self.hide()
+
+    def hideEvent(self, e):
+        self._autoclose.stop()
+        super().hideEvent(e)
 
 
 # ---------------------------------------------------------------- 宠物窗口

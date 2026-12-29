@@ -21,6 +21,46 @@ from app.utils import ROOT_DIR, load_config, save_config
 ENV_FILE = ROOT_DIR / ".env"
 
 
+def simulate_focus_check(cfg: dict) -> tuple[bool, str, str, str]:
+    """按给定配置模拟一次自律监督检查，不改变运行状态。
+
+    返回 (配置是否可触发, 说明文字, 用于演示的进程名, 命中的名单项)。
+    """
+    from app.collector import _foreground_info
+    from app.persona import in_quiet_hours
+
+    f = cfg.get("focus", {}) or {}
+    if not f.get("enabled", True):
+        return False, "自律监督现在是关闭的，请先勾选「抓到娱乐软件时提醒」。", "", ""
+    names = [str(x).strip() for x in (f.get("block_list") or []) if str(x).strip()]
+    if not names:
+        return False, "监督名单是空的，请先填至少一个进程名（例如 steam.exe）。", "", ""
+    hours = str(f.get("active_hours") or "").strip()
+    if hours and not in_quiet_hours(hours):
+        return False, (f"现在不在监督时段（{hours}）内，即使打开名单里的软件也不会提醒。"
+                       "可清空时段表示全天监督。"), "", ""
+    try:
+        proc, _title = _foreground_info()
+    except Exception:
+        proc = ""
+    low = (proc or "").strip().lower()
+    hit = next((n for n in names
+                if low and (low == n.lower() or low.endswith("\\" + n.lower())
+                            or low.endswith("/" + n.lower()))), None)
+    if hit:
+        return (True,
+                f"当前前台程序「{proc}」命中名单「{hit}」，实际运行时会立刻弹提醒。\n"
+                "已让桌宠模拟提醒一次（气泡 + 托盘通知），可在下方看到效果。",
+                proc, hit)
+    demo = names[0]
+    cur = proc or "（读取不到前台进程）"
+    return (True,
+            f"当前前台程序「{cur}」不在名单里；已用名单第一项「{demo}」模拟命中，"
+            "并让桌宠弹一次提醒，方便预览效果。\n"
+            "实际运行时只有打开名单里的软件才会触发。",
+            demo, demo)
+
+
 class _TestWorker(QThread):
     done = Signal(bool, str)
 
@@ -40,9 +80,10 @@ class _TestWorker(QThread):
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, cfg: dict, parent=None):
+    def __init__(self, cfg: dict, parent=None, focus_tester=None):
         super().__init__(parent)
         self.cfg = cfg
+        self.focus_tester = focus_tester
         self.setWindowTitle("桌宠设置 · API 接入")
         self.setMinimumWidth(460)
         self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
@@ -108,6 +149,12 @@ class SettingsDialog(QDialog):
         fh.addWidget(QLabel("监督时段："))
         fh.addWidget(self.edit_hours)
         fb.addLayout(fh)
+        self.btn_test_focus = QPushButton("🧪 测试监督提醒（用当前设置模拟一次）")
+        self.btn_test_focus.setToolTip(
+            "不改动正式状态：按上面填写的开关、名单和时段判断一次，\n"
+            "命中时让桌宠真的弹一次「现在不是娱乐时间哦」提醒，方便确认配置生效。")
+        self.btn_test_focus.clicked.connect(self.test_focus)
+        fb.addWidget(self.btn_test_focus)
 
         # 外观与行为：把原本只能手改 config.yaml 的开关全部搬进界面
         pc = cfg.get("pet", {})
@@ -138,8 +185,25 @@ class SettingsDialog(QDialog):
         fps_row.addWidget(self.spin_active_fps)
         fps_row.addStretch(1)
 
-        self.chk_passthrough = QCheckBox("空白区域鼠标穿透")
+        self.chk_passthrough = QCheckBox("空白区域鼠标穿透（透明区域不挡下面的窗口）")
         self.chk_passthrough.setChecked(bool(pc.get("mouse_transparent", True)))
+        self.chk_passthrough.setToolTip(
+            "开启：只有角色立绘本体会接收鼠标，窗口四周的透明空白「漏」给后面的窗口，\n"
+            "不会挡住底下网页/软件的点击。关掉：整个矩形窗口都算桌宠，\n"
+            "透明空白处点不到后面的内容（但更容易点中它）。")
+
+        ui_cfg = cfg.get("ui", {})
+        self.spin_chat_autoclose = QSpinBox()
+        self.spin_chat_autoclose.setRange(5, 300)
+        self.spin_chat_autoclose.setSuffix(" 秒")
+        self.spin_chat_autoclose.setValue(int(ui_cfg.get("chat_autoclose_seconds", 30)))
+        self.spin_chat_autoclose.setToolTip(
+            "聊天输入框弹出后，超过这个时间没有输入就自动收起；\n"
+            "打字过程中会重新计时，不会打断输入。")
+        autoclose_row = QHBoxLayout()
+        autoclose_row.addWidget(QLabel("聊天输入框无操作自动收起"))
+        autoclose_row.addStretch(1)
+        autoclose_row.addWidget(self.spin_chat_autoclose)
 
         # 动画质量：精致模式 16 帧插帧 / 性能模式 8 帧原版
         self.combo_anim = QComboBox()
@@ -187,6 +251,7 @@ class SettingsDialog(QDialog):
         ab.addLayout(op_row)
         ab.addLayout(anim_row)
         ab.addLayout(fps_row)
+        ab.addLayout(autoclose_row)
         ab.addWidget(self.chk_passthrough)
         ab.addLayout(crawl_row)
         ab.addLayout(pro_row)
@@ -258,6 +323,18 @@ class SettingsDialog(QDialog):
         else:
             QMessageBox.critical(self, "连接失败", msg)
 
+    def test_focus(self):
+        cfg = self._build_cfg()
+        tester = self.focus_tester or simulate_focus_check
+        try:
+            ok, msg, *_ = tester(cfg)
+        except Exception as e:
+            ok, msg = False, f"测试失败：{e}"
+        if ok:
+            QMessageBox.information(self, "测试监督提醒", msg)
+        else:
+            QMessageBox.warning(self, "测试监督提醒", msg)
+
     # ---------------------------------------------------------- 保存
     def _build_cfg(self) -> dict:
         import copy
@@ -286,6 +363,8 @@ class SettingsDialog(QDialog):
         pr["proactive"] = self.chk_proactive.isChecked()
         pr["proactive_interval_minutes"] = self.spin_proactive.value()
         pr["quiet_hours"] = self.edit_quiet.text().strip() or "23:00-07:00"
+        cfg.setdefault("ui", {})["chat_autoclose_seconds"] = int(
+            self.spin_chat_autoclose.value())
         return cfg
 
     def save(self):
@@ -308,6 +387,7 @@ class SettingsDialog(QDialog):
         self.cfg["focus"] = cfg["focus"]
         self.cfg["pet"] = cfg["pet"]
         self.cfg["persona"] = cfg["persona"]
+        self.cfg.setdefault("ui", {}).update(cfg.get("ui", {}))
         save_config(self.cfg)
 
         # 3) 重新加载环境变量，让当前进程立刻生效

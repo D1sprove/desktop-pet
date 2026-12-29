@@ -153,6 +153,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "font_size": 11,
         "bubble_max_chars": 160,
         "bubble_duration_ms": 9000,
+        "chat_autoclose_seconds": 30,   # 聊天输入框无操作自动收起
     },
     "logging": {
         "level": "INFO",

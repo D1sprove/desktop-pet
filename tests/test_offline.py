@@ -312,6 +312,29 @@ class TestPolish(unittest.TestCase):
         self.assertEqual(DEFAULT_CONFIG["pet"].get("anim_mode"), "hd")
         self.assertIn("manual_seconds", DEFAULT_CONFIG["pet"]["crawl"])
         self.assertGreater(float(DEFAULT_CONFIG["pet"]["crawl"]["manual_seconds"]), 0)
+        self.assertEqual(int(DEFAULT_CONFIG["ui"]["chat_autoclose_seconds"]), 30)
+
+    def test_focus_simulation(self):
+        from app.settings import simulate_focus_check
+        base = {"focus": {"enabled": True, "block_list": ["steam.exe"],
+                          "active_hours": ""}}
+        ok, msg, proc, hit = simulate_focus_check(base)
+        self.assertTrue(ok, msg)
+        self.assertEqual(hit, "steam.exe")
+        self.assertTrue(proc)
+        # 关闭状态 / 空名单 / 时段外 都不应判定为可触发
+        ok_off, *_ = simulate_focus_check(
+            {"focus": {"enabled": False, "block_list": ["steam.exe"]}})
+        ok_empty, *_ = simulate_focus_check(
+            {"focus": {"enabled": True, "block_list": ["  "]}})
+        # 取一个肯定不包含当前时刻的时段（当前小时 +5 的那半小时）
+        _h = (datetime.now().hour + 5) % 24
+        ok_outside, *_ = simulate_focus_check(
+            {"focus": {"enabled": True, "block_list": ["steam.exe"],
+                       "active_hours": f"{_h:02d}:00-{_h:02d}:30"}})
+        self.assertFalse(ok_off)
+        self.assertFalse(ok_empty)
+        self.assertFalse(ok_outside)
 
 
 if __name__ == "__main__":
