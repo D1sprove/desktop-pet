@@ -21,12 +21,45 @@ from app.utils import ROOT_DIR, load_config, save_config
 ENV_FILE = ROOT_DIR / ".env"
 
 
-def simulate_focus_check(cfg: dict) -> tuple[bool, str, str, str]:
-    """按给定配置模拟一次自律监督检查，不改变运行状态。
+def running_process_names() -> list[str]:
+    """当前系统正在运行的进程名（去重、按字母排序）。"""
+    try:
+        import psutil
+    except Exception:
+        return []
+    names = set()
+    for proc in psutil.process_iter(["name"]):
+        try:
+            nm = (proc.info.get("name") or "").strip()
+        except Exception:
+            continue
+        if nm:
+            names.add(nm)
+    return sorted(names, key=lambda x: x.lower())
 
-    返回 (配置是否可触发, 说明文字, 用于演示的进程名, 命中的名单项)。
+
+def match_focus_processes(block_list, running_names) -> list[tuple[str, str]]:
+    """返回命中的 (运行中的进程名, 名单项) 列表。"""
+    rules = [str(x).strip().lower() for x in (block_list or []) if str(x).strip()]
+    hits: dict[str, str] = {}
+    for raw in running_names or []:
+        nm = str(raw).strip()
+        if not nm:
+            continue
+        low = nm.lower()
+        for r in rules:
+            if low == r or low.endswith("\\" + r) or low.endswith("/" + r):
+                hits.setdefault(nm, r)
+                break
+    return sorted(hits.items(), key=lambda kv: kv[1])
+
+
+def simulate_focus_check(cfg: dict) -> tuple[bool, str, str, str]:
+    """按当前配置检查**当前真正在运行的应用**是否命中监督名单。
+
+    返回 (是否命中, 说明文字, 命中的进程名, 命中的名单项)。
+    不再用名单第一项假装命中：没命中就明确告知，便于确认配置和当前软件状态。
     """
-    from app.collector import _foreground_info
     from app.persona import in_quiet_hours
 
     f = cfg.get("focus", {}) or {}
@@ -36,29 +69,27 @@ def simulate_focus_check(cfg: dict) -> tuple[bool, str, str, str]:
     if not names:
         return False, "监督名单是空的，请先填至少一个进程名（例如 steam.exe）。", "", ""
     hours = str(f.get("active_hours") or "").strip()
-    if hours and not in_quiet_hours(hours):
-        return False, (f"现在不在监督时段（{hours}）内，即使打开名单里的软件也不会提醒。"
-                       "可清空时段表示全天监督。"), "", ""
-    try:
-        proc, _title = _foreground_info()
-    except Exception:
-        proc = ""
-    low = (proc or "").strip().lower()
-    hit = next((n for n in names
-                if low and (low == n.lower() or low.endswith("\\" + n.lower())
-                            or low.endswith("/" + n.lower()))), None)
-    if hit:
-        return (True,
-                f"当前前台程序「{proc}」命中名单「{hit}」，实际运行时会立刻弹提醒。\n"
-                "已让桌宠模拟提醒一次（气泡 + 托盘通知），可在下方看到效果。",
-                proc, hit)
-    demo = names[0]
-    cur = proc or "（读取不到前台进程）"
-    return (True,
-            f"当前前台程序「{cur}」不在名单里；已用名单第一项「{demo}」模拟命中，"
-            "并让桌宠弹一次提醒，方便预览效果。\n"
-            "实际运行时只有打开名单里的软件才会触发。",
-            demo, demo)
+    out_of_hours = bool(hours and not in_quiet_hours(hours))
+    hour_note = (f"\n\n注意：现在不在监督时段（{hours}）内，正式运行时即使命中也不会提醒；"
+                 "本次测试仍会给你预览一次。可清空时段表示全天监督。" if out_of_hours else "")
+
+    running = running_process_names()
+    hits = match_focus_processes(names, running)
+    if hits:
+        shown = "\n".join(f"  · {proc}（命中规则 {rule}）" for proc, rule in hits[:8])
+        more = f"\n  … 还有 {len(hits) - 8} 个" if len(hits) > 8 else ""
+        msg = (f"已扫描当前打开的 {len(running)} 个进程，命中监督名单 {len(hits)} 个：\n"
+               f"{shown}{more}\n\n"
+               "实际运行时桌宠会立刻弹提醒；已让桌宠模拟提醒一次，可在下方看到效果。"
+               + hour_note)
+        return True, msg, hits[0][0], hits[0][1]
+
+    listed = "、".join(names[:10]) + (" 等" if len(names) > 10 else "")
+    msg = (f"已扫描当前打开的 {len(running)} 个进程，没有命中监督名单。\n"
+           f"名单：{listed}\n"
+           "请先打开名单里的软件（如 Edge、Steam）再点测试，或检查进程名是否填写正确。"
+           + hour_note)
+    return False, msg, "", ""
 
 
 class _TestWorker(QThread):
@@ -149,10 +180,11 @@ class SettingsDialog(QDialog):
         fh.addWidget(QLabel("监督时段："))
         fh.addWidget(self.edit_hours)
         fb.addLayout(fh)
-        self.btn_test_focus = QPushButton("🧪 测试监督提醒（用当前设置模拟一次）")
+        self.btn_test_focus = QPushButton("🧪 测试监督提醒（检测当前打开的应用）")
         self.btn_test_focus.setToolTip(
-            "不改动正式状态：按上面填写的开关、名单和时段判断一次，\n"
-            "命中时让桌宠真的弹一次「现在不是娱乐时间哦」提醒，方便确认配置生效。")
+            "扫描当前正在运行的应用，看是否有命中上面名单的（按当前表单的设置）。\n"
+            "有命中时会让桌宠真的弹一次「现在不是娱乐时间哦」提醒；\n"
+            "没命中会提示，并列出正在扫描的名单方便确认。")
         self.btn_test_focus.clicked.connect(self.test_focus)
         fb.addWidget(self.btn_test_focus)
 

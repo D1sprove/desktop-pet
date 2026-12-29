@@ -107,6 +107,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "leagueclient.exe", "valorant.exe", "minecraft.exe",
             "genshin.exe", "yuanshen.exe", "steam.exe", "wegame.exe",
             "epicgameslauncher.exe", "bilibili.exe", "douyin.exe",
+            "msedge.exe",
         ],
         "cooldown_minutes": 5,        # 同一软件的提醒冷却，避免刷屏
         "active_hours": "08:00-23:00",# 只在监督时段内提醒；留空表示全天

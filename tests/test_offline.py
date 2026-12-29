@@ -315,27 +315,43 @@ class TestPolish(unittest.TestCase):
         self.assertEqual(int(DEFAULT_CONFIG["ui"]["chat_autoclose_seconds"]), 30)
 
     def test_focus_simulation(self):
-        from app.settings import simulate_focus_check
-        base = {"focus": {"enabled": True, "block_list": ["steam.exe"],
-                          "active_hours": ""}}
-        ok, msg, proc, hit = simulate_focus_check(base)
+        import os
+        from app.settings import match_focus_processes, simulate_focus_check
+        from app.utils import DEFAULT_CONFIG
+        # 默认名单包含 Edge
+        self.assertIn("msedge.exe", DEFAULT_CONFIG["focus"]["block_list"])
+        # 纯匹配逻辑（不区分大小写 / 允许完整路径）
+        self.assertEqual(match_focus_processes(["steam.exe"], ["Steam.exe", "chrome.exe"]),
+                         [("Steam.exe", "steam.exe")])
+        self.assertEqual(match_focus_processes(["msedge.exe"], ["C:////Program Files////msedge.exe"]),
+                         [("C:////Program Files////msedge.exe", "msedge.exe")])
+        self.assertEqual(match_focus_processes(["steam.exe"], ["chrome.exe", "explorer.exe"]), [])
+        # 真实扫描：用当前 Python 进程自身作为名单项，必定命中
+        me = os.path.basename(sys.executable)
+        ok, msg, proc, hit = simulate_focus_check(
+            {"focus": {"enabled": True, "block_list": [me], "active_hours": ""}})
         self.assertTrue(ok, msg)
-        self.assertEqual(hit, "steam.exe")
+        self.assertEqual(hit.lower(), me.lower())
         self.assertTrue(proc)
-        # 关闭状态 / 空名单 / 时段外 都不应判定为可触发
+        # 打开的应用里没有对应进程时不应假命中
+        ok_none, *_ = simulate_focus_check(
+            {"focus": {"enabled": True, "block_list": ["no-such-app-xyz.exe"],
+                       "active_hours": ""}})
+        self.assertFalse(ok_none)
+        # 关闭 / 空名单 / 时段外 都不应命中
         ok_off, *_ = simulate_focus_check(
             {"focus": {"enabled": False, "block_list": ["steam.exe"]}})
         ok_empty, *_ = simulate_focus_check(
             {"focus": {"enabled": True, "block_list": ["  "]}})
-        # 取一个肯定不包含当前时刻的时段（当前小时 +5 的那半小时）
         _h = (datetime.now().hour + 5) % 24
-        ok_outside, *_ = simulate_focus_check(
-            {"focus": {"enabled": True, "block_list": ["steam.exe"],
+        ok_outside, msg_outside, *_ = simulate_focus_check(
+            {"focus": {"enabled": True, "block_list": [me],
                        "active_hours": f"{_h:02d}:00-{_h:02d}:30"}})
         self.assertFalse(ok_off)
         self.assertFalse(ok_empty)
-        self.assertFalse(ok_outside)
-
+        # 时段外仍会照常扫描并返回命中，但在说明里明确提示正式运行不会提醒
+        self.assertTrue(ok_outside, msg_outside)
+        self.assertIn("不在监督时段", msg_outside)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
