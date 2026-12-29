@@ -20,7 +20,7 @@ import sys
 from collections import deque
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 ROOT = Path(__file__).resolve().parent.parent
 ANIM_DIR = ROOT / "assets" / "animations"
@@ -284,7 +284,11 @@ def _base_seq8(state: str, poses: dict) -> list:
         return next((v for k, v in named.items() if tag in k), None)
 
     if state == "crawl" and crawl:
-        return [crawl[i % len(crawl)] for i in range(BASE_SLOTS)]
+        # 不再逐帧 a/b 快速切换（会像抖动），改为前探 3 帧 -> 收拢 3 帧 -> 缓冲 2 帧
+        if len(crawl) >= 2:
+            return [crawl[0], crawl[0], crawl[0], crawl[1],
+                    crawl[1], crawl[1], crawl[0], crawl[0]]
+        return [crawl[0]] * BASE_SLOTS
     if state in ("shy", "warn", "rest"):
         special = _pick(state)
         if special:
@@ -336,7 +340,14 @@ def _pose_sequence(state: str, poses: dict, n: int) -> list:
         return [seq8[i * len(seq8) // n] for i in range(n)]
 
     if state == "crawl":
-        return [crawl[i % len(crawl)] for i in range(n)] if crawl else [base] * n
+        if not crawl:
+            return [base] * n
+        if len(crawl) >= 2 and n >= 8:
+            pat = [crawl[0], crawl[0], crawl[0], crawl[1],
+                   crawl[1], crawl[1], crawl[0], crawl[0]]
+            return [pat[int(i * len(pat) / n)] if n != len(pat)
+                    else pat[i] for i in range(n)]
+        return [crawl[0]] * n
     if state in ("shy", "warn", "rest"):
         special = _pick(state)
         if special:
@@ -375,7 +386,8 @@ def _pose_sequence(state: str, poses: dict, n: int) -> list:
 
 def build_state(base: Image.Image, state: str, n: int, dur: int, motion: str,
                 poses: dict | None = None, out_dir: Path | None = None,
-                durations: list | None = None):
+                durations: list | None = None, name: str | None = None,
+                flip: bool = False):
     hd_mode = n == HD_FRAMES
     seq = _pose_sequence(state, poses or {"base": base}, n)
     frames = []
@@ -407,10 +419,14 @@ def build_state(base: Image.Image, state: str, n: int, dur: int, motion: str,
             f = _f(dy=math.sin(t * 2 * math.pi) * 1.5, tilt=2.0,
                    brightness=0.75)
         elif motion == "crawl":
-            # 轻微起伏 + 左右挪动，配合四肢着地关键帧形成缓慢爬行感
-            f = _f(dy=-abs(math.sin(t * 4 * math.pi)) * 2.2,
-                   dx=math.sin(t * 2 * math.pi) * 2.0,
-                   tilt=math.sin(t * 4 * math.pi) * 0.8)
+            # 爬行节奏：身体略前倾，重心左右摇摆 + 一拱一拱的起伏/前探，
+            # 配合前探/收拢两套手部关键帧，避免整张图生硬平移的"滑行感"
+            w = 2 * math.pi * t
+            f = _f(dx=-1.8 * math.sin(w),
+                   dy=2.4 - abs(math.sin(w)) * 2.4,
+                   tilt=2.4 + 2.4 * math.sin(w),
+                   squash=1.0 + 0.012 * math.sin(2 * w),
+                   brightness=0.99 + 0.02 * math.cos(w))
         elif motion == "shy":
             f = _f(dy=math.sin(t * 2 * math.pi) * 1.2,
                    dx=math.sin(t * 4 * math.pi) * 1.5,
@@ -426,9 +442,11 @@ def build_state(base: Image.Image, state: str, n: int, dur: int, motion: str,
                    brightness=0.92)
         else:
             f = _f(dy=0)
+        if flip:
+            f = ImageOps.mirror(f)
         frames.append(f)
 
-    out = (out_dir or ANIM_DIR) / f"{state}.gif"
+    out = (out_dir or ANIM_DIR) / f"{name or state}.gif"
     save_gif(frames, out, durations or [dur] * n)
     return out
 
@@ -524,6 +542,14 @@ def main():
         print(f"   {state}.gif  性能 {n}帧/{p.stat().st_size/1024:.0f} KB"
               f"  |  hd/{state}.gif  精致 {HD_FRAMES}帧/{sum(hd_durs)}ms/"
               f"{hp.stat().st_size/1024:.0f} KB")
+        if state == "crawl":
+            # 向右行进的镜像版（朝向跟随移动方向）
+            pr = build_state(base, state, n, dur, motion, poses,
+                             name="crawl_r", flip=True)
+            hr = build_state(base, state, HD_FRAMES, hd_durs[-1], motion, poses,
+                             HD_DIR, durations=hd_durs, name="crawl_r", flip=True)
+            print(f"   crawl_r.gif  镜像 {n}帧 | hd/crawl_r.gif {HD_FRAMES}帧"
+                  f"  ({pr.stat().st_size//1024}KB / {hr.stat().st_size//1024}KB)")
 
     print("3) 托盘图标 …")
     print("  ", build_tray_icon(cut))

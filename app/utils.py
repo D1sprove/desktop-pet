@@ -90,6 +90,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "speed": 14,              # 每秒像素（很慢，不干扰工作）
             "zone": "bottom",         # bottom / right
             "margin": 8,              # 距屏幕可用区边缘
+            "manual_seconds": 20,     # 一键爬行持续时间（秒）
         },
     },
     "persona": {

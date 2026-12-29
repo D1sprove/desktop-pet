@@ -194,21 +194,26 @@ class DataPanel(QWidget):
         btn_row = QHBoxLayout()
         btn_set = QPushButton("⚙️ 设置")
         btn_rest = QPushButton("🌙 休息模式")
-        for b in (btn_set, btn_rest):
+        btn_crawl = QPushButton("🐾 爬一会儿")
+        for b in (btn_set, btn_rest, btn_crawl):
             b.setStyleSheet(
                 "QPushButton{background:#ffffff;border:1px solid #c9d8ee;border-radius:10px;"
                 "padding:8px 14px;color:#1e2733;}"
                 "QPushButton:hover{background:#eef4ff;}")
         btn_set.clicked.connect(lambda: self.settings_cb and self.settings_cb())
         btn_rest.clicked.connect(self.on_rest_toggle)
+        btn_crawl.clicked.connect(lambda: self.crawl_cb and self.crawl_cb())
         btn_row.addWidget(btn_set)
         btn_row.addWidget(btn_rest)
+        btn_row.addWidget(btn_crawl)
         btn_row.addStretch(1)
         l4.addLayout(btn_row)
         lay.addWidget(c4)
         self.settings_cb = None
         self.rest_cb = None
+        self.crawl_cb = None
         self.btn_rest = btn_rest
+        self.btn_crawl = btn_crawl
 
         lay.addStretch(1)
         return w

@@ -84,6 +84,7 @@ class AnimationEngine(QObject):
         self._override_until = 0.0
         self._last_input_ts = time.time()
         self._low_fps = False
+        self._crawl_right = False   # 爬行朝向：向右时用镜像素材
         self._mode = normalize_anim_mode(
             (cfg.get("pet", {}) or {}).get("anim_mode", "hd"))
         self._fallback_timer = None
@@ -98,6 +99,29 @@ class AnimationEngine(QObject):
         self.apply_state("idle")
 
     # ---------------------------------------------------------- 素材
+    def _make_movie(self, state: str, suffix: str = ""):
+        """按当前画质模式加载 <state><suffix>.gif，缺失时回退到性能模式素材。"""
+        path = None
+        if self._mode == "hd":
+            cand = ANIM_HD_DIR / f"{state}{suffix}.gif"
+            if cand.exists():
+                path = cand
+        if path is None:
+            cand = ANIM_DIR / f"{state}{suffix}.gif"
+            if cand.exists():
+                path = cand
+        if path is None and suffix:
+            # 只有镜像版缺失时回退到原方向素材（不影响其它状态）
+            return self._make_movie(state, "")
+        if path is None:
+            return None, 0.0
+        mv = QMovie(str(path))
+        if not mv.isValid():
+            return None, 0.0
+        mv.setCacheMode(QMovie.CacheAll)
+        delay = mv.nextFrameDelay() or 100
+        return mv, 1000.0 / max(30, delay)
+
     def _load_movies(self):
         for mv in self._movies.values():
             try:
@@ -109,29 +133,34 @@ class AnimationEngine(QObject):
         self._mode = normalize_anim_mode(
             (self.cfg.get("pet", {}) or {}).get("anim_mode", "hd"))
         for s in STATES:
-            path = None
-            if self._mode == "hd":
-                cand = ANIM_HD_DIR / f"{s}.gif"
-                if cand.exists():
-                    path = cand
-            if path is None:
-                cand = ANIM_DIR / f"{s}.gif"
-                if cand.exists():
-                    path = cand
-            if path is None:
+            suffix = "_r" if (s == "crawl" and self._crawl_right) else ""
+            mv, fps = self._make_movie(s, suffix)
+            if mv is None:
                 continue
-            mv = QMovie(str(path))
-            if not mv.isValid():
-                continue
-            mv.setCacheMode(QMovie.CacheAll)
-            delay = mv.nextFrameDelay() or 100
-            self._native_fps[s] = 1000.0 / max(30, delay)
             self._movies[s] = mv
+            self._native_fps[s] = fps
         if not self._movies and self._fallback_timer is None:
             # 没有任何素材 -> 用定时器驱动兜底重绘
             self._fallback_timer = QTimer(self)
             self._fallback_timer.timeout.connect(self._draw_fallback)
             self._fallback_timer.start(600)
+
+    def set_crawl_facing(self, right: bool):
+        """切换爬行朝向：向右行进用镜像素材 crawl_r.gif，向左用原素材。"""
+        right = bool(right)
+        if right == self._crawl_right:
+            return
+        self._crawl_right = right
+        mv, fps = self._make_movie("crawl", "_r" if right else "")
+        if mv is None:
+            return
+        old = self._movies.get("crawl")
+        if old is not None and old is not mv:
+            old.stop()
+        self._movies["crawl"] = mv
+        self._native_fps["crawl"] = fps
+        if self._state == "crawl":
+            self.apply_state("crawl", force=True)
 
     @property
     def mode(self) -> str:

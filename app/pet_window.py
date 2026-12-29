@@ -295,6 +295,8 @@ class PetWindow(QWidget):
 
         # 闲置边缘爬行：空闲超过阈值才启动，一有操作立刻停止
         self._crawling = False
+        self._crawl_manual = False          # 一键爬行：不受空闲限制，到时或点击才停
+        self._crawl_manual_until = 0.0
         self._crawl_phase = "settle"
         self._crawl_dir = 1
         self._crawl_timer = QTimer(self)
@@ -391,7 +393,9 @@ class PetWindow(QWidget):
         """用户有键鼠 / 对话操作：刷新活跃时间并立即停止爬行。"""
         self._last_activity = time.time()
         self.engine.notify_input()
-        if self._crawling:
+        # 一键手动爬行期间忽略普通键鼠活动（否则刚点完菜单就被自己的鼠标停掉），
+        # 由到时自动结束、再点菜单或左键戳一下来停止。
+        if self._crawling and not self._crawl_manual:
             self.stop_crawl()
 
     def crawl_enabled(self) -> bool:
@@ -416,22 +420,40 @@ class PetWindow(QWidget):
         if time.time() - self._last_activity >= idle_min * 60:
             self.start_crawl()
 
-    def start_crawl(self):
+    def start_crawl(self, manual: bool = False):
         if self._crawling or self._rest_mode:
             return
         self._crawling = True
+        self._crawl_manual = bool(manual)
+        c = self.cfg.get("pet", {}).get("crawl", {})
+        secs = max(3.0, float(c.get("manual_seconds", 20)))
+        self._crawl_manual_until = time.time() + secs if manual else 0.0
         self._crawl_phase = "settle"
         self._base_before_crawl = self.engine._base_state
         self.engine.set_state("crawl")
+        self.engine.set_crawl_facing(self._crawl_dir > 0)
         self._crawl_timer.start()
 
     def stop_crawl(self):
         if not self._crawling:
             return
         self._crawling = False
+        self._crawl_manual = False
+        self._crawl_manual_until = 0.0
         self._crawl_timer.stop()
         self.engine.set_state(getattr(self, "_base_before_crawl", "idle"))
         # 不覆盖用户手动拖好并保存的位置
+
+    def toggle_crawl_manual(self):
+        """一键爬行：立刻开始爬行一段（默认 20 秒），再点一次立即停止。"""
+        if self._crawling:
+            self.stop_crawl()
+            return
+        if self._rest_mode:
+            self.say("正在休息呢，睡醒了再爬～", 3000)
+            return
+        self.start_crawl(manual=True)
+        self.say("出发！我爬一圈～", 3000)
 
     # ---------------------------------------------------------- 休息模式
     def set_rest_mode(self, enabled: bool):
@@ -449,6 +471,9 @@ class PetWindow(QWidget):
 
     def _crawl_tick(self):
         if not self._crawling or self._drag_offset is not None:
+            self.stop_crawl()
+            return
+        if self._crawl_manual and time.time() >= self._crawl_manual_until:
             self.stop_crawl()
             return
         c = self.cfg.get("pet", {}).get("crawl", {})
@@ -493,6 +518,8 @@ class PetWindow(QWidget):
                     nx, self._crawl_dir = min_x, 1
                 elif nx >= max_x:
                     nx, self._crawl_dir = max_x, -1
+                # 朝向跟随移动方向：向右用镜像素材，向左用原素材
+                self.engine.set_crawl_facing(self._crawl_dir > 0)
                 self.move(nx, ty)
         self.bubble._reposition()
 
@@ -569,6 +596,9 @@ class PetWindow(QWidget):
             group.append(act)
 
         menu.addAction("🍅 番茄钟 开始/暂停").triggered.connect(self.pomodoro_toggled.emit)
+        crawl_now = menu.addAction("⏹ 停止爬行" if self._crawling
+                                   else "🐾 现在爬一会儿（一键爬行）")
+        crawl_now.triggered.connect(self.toggle_crawl_manual)
         crawl = QAction("🐾 闲置时沿边缘爬行", self)
         crawl.setCheckable(True)
         crawl.setChecked(self.crawl_enabled())
@@ -651,6 +681,7 @@ def build_tray(pet: PetWindow, on_quit) -> QSystemTrayIcon:
     menu.addAction("💬 聊天").triggered.connect(pet.open_chat)
     menu.addAction("⚙️ 设置（API Key）").triggered.connect(pet.request_settings.emit)
     menu.addAction("🍅 番茄钟").triggered.connect(pet.pomodoro_toggled.emit)
+    menu.addAction("🐾 一键爬行（开/停）").triggered.connect(pet.toggle_crawl_manual)
     menu.addSeparator()
     menu.addAction("❌ 退出").triggered.connect(on_quit)
     tray.setContextMenu(menu)

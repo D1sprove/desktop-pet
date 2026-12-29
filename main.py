@@ -51,6 +51,7 @@ class PetApp:
         self.panel.extract_cb = self._extract_now
         self.panel.settings_cb = self.show_settings
         self.panel.rest_cb = lambda: self.pet.set_rest_mode(not self.pet._rest_mode)
+        self.panel.crawl_cb = self.pet.toggle_crawl_manual
         self.panel.status_cb = lambda: (self.pet.status_text(), self.pet._rest_mode)
         self.panel.clear_chat_cb = self._clear_chat
         self.panel.say_cb = lambda text: self.pet.say(text, 3500)
@@ -447,6 +448,10 @@ def selftest(cfg: dict) -> int:
     check("12 状态 16 帧动画齐全（精致模式）", not hd_missing,
           f"缺 {hd_missing}" if hd_missing else "12 个 × 16 帧")
     check("休息睡觉专用立绘", (ASSETS_DIR / "poses" / "pose_rest.png").exists())
+    missing_crawl_r = [str(d.name) for d in (ANIM_DIR, ANIM_HD_DIR)
+                       if not (d / "crawl_r.gif").exists()]
+    check("爬行镜像素材（向右行进）", not missing_crawl_r,
+          f"缺 {missing_crawl_r}" if missing_crawl_r else "perf + hd 齐全")
 
     # 配置文件整洁度 / 密钥安全
     raw_cfg = CONFIG_PATH.read_text(encoding="utf-8") if CONFIG_PATH.exists() else ""

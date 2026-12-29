@@ -276,6 +276,11 @@ class TestPolish(unittest.TestCase):
             self.assertTrue((ANIM_DIR / f"{s}.gif").exists(), f"缺 {s}.gif")
             self.assertTrue((ANIM_HD_DIR / f"{s}.gif").exists(), f"缺 hd/{s}.gif")
         self.assertTrue((ASSETS_DIR / "poses" / "pose_rest.png").exists())
+        # 爬行朝向镜像素材（向右行进使用）
+        self.assertTrue((ANIM_DIR / "crawl_r.gif").exists(), "缺 crawl_r.gif")
+        self.assertTrue((ANIM_HD_DIR / "crawl_r.gif").exists(), "缺 hd/crawl_r.gif")
+        self.assertNotEqual((ANIM_DIR / "crawl.gif").read_bytes(),
+                            (ANIM_DIR / "crawl_r.gif").read_bytes())
 
     def test_hd_animations_are_16_frames(self):
         from PIL import Image
@@ -305,6 +310,8 @@ class TestPolish(unittest.TestCase):
         self.assertIn("quiet_hours", DEFAULT_CONFIG["persona"])
         self.assertIn("active_hours", DEFAULT_CONFIG["focus"])
         self.assertEqual(DEFAULT_CONFIG["pet"].get("anim_mode"), "hd")
+        self.assertIn("manual_seconds", DEFAULT_CONFIG["pet"]["crawl"])
+        self.assertGreater(float(DEFAULT_CONFIG["pet"]["crawl"]["manual_seconds"]), 0)
 
 
 if __name__ == "__main__":

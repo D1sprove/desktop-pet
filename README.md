@@ -1,6 +1,6 @@
 # 桌面桌宠 Agent（Desktop Pet Agent）
 
-一只住在桌面右下角的桌宠：**DeepSeek 流式对话 + 多人格 + 长期记忆 + 12 状态动画 + 聊天记录回看 + 戳一戳互动 + 闲置爬行 + 自律监督 + 休息模式 + 主动关心 + 电脑使用时长统计 + 课表提醒 + 自定义提醒 + 番茄钟**。
+一只住在桌面右下角的桌宠：**DeepSeek 流式对话 + 多人格 + 长期记忆 + 12 状态动画 + 聊天记录回看 + 戳一戳互动 + 闲置/一键爬行 + 自律监督 + 休息模式 + 主动关心 + 电脑使用时长统计 + 课表提醒 + 自定义提醒 + 番茄钟**。
 
 > 技术栈：Python 3.10+ / PySide6 / openai 兼容 SDK(DeepSeek) / psutil / pynput / APScheduler / PyYAML / SQLite(WAL)
 
@@ -57,7 +57,7 @@ python main.py
 | 聊天记录 | `app/chat.py` `app/panel.py` | 全量对话存本地 SQLite，上下文压缩不删历史；面板按日期/角色/关键词筛选，支持 JSON / Markdown 导出与清空当前会话 |
 | 动画状态机 | `app/animations.py` | 12 状态：`idle / thinking / speaking / happy / remind / working / break / sleep / crawl / shy / warn / rest`；专用姿势 GIF + 呼吸/爬行/害羞等动作；待机降帧；休息与爬行不被瞌睡覆盖；**双动画质量模式**：精致模式（16 帧插帧，默认）/ 性能模式（原 8 帧，省资源），缺失自动回落 |
 | 戳一戳 | `app/pet_window.py` `main.py` | 左键短按（非拖拽）视为戳一戳，3 秒内连点 1/2/3+ 有不同害羞/开心反应；休息模式下只回「嘘…正在休息呢」 |
-| 闲置爬行 | `app/pet_window.py` | 键鼠空闲超过阈值后，沿屏幕底边（或右边）用专用爬行姿势慢速移动；一有操作立即停止，不影响工作 |
+| 爬行（闲置 + 一键） | `app/pet_window.py` `app/animations.py` | 键鼠空闲超阈值后沿屏幕底边（或右边）慢速爬行，一有操作立即停止；右键 / 托盘 / 数据面板的「🐾 现在爬一会儿」可一键立即爬 20 秒（`pet.crawl.manual_seconds` 可调），再点一次或左键戳一下停止；朝向跟随行进方向自动镜像（`crawl_r.gif`），动作带重心摇摆与前探起伏 |
 | 自律监督 | `app/focus.py` | 抓到前台运行娱乐软件（可编辑进程名单与监督时段）时切「认真提醒」立绘 + 气泡/托盘提示；带冷却避免刷屏；休息模式下暂停 |
 | 休息模式 | `app/pet_window.py` | 右键 / 面板「🌙 休息模式」切换专用「侧躺盖鲸鱼星空被子」睡觉立绘与呼吸动画，同时暂停爬行、主动关心、自律监督 |
 | 主动关心（轻量数字人格） | `app/persona.py` | 人格卡 `assets/persona.md` 可独立编辑；轻度空闲时按上下文主动关心一句；安静时段 / 专注 / 长时间离开 / 输出安全闸门 |
@@ -89,7 +89,7 @@ pet:
   sleep_after_minutes: 30           # 无操作切瞌睡
   mouse_transparent: true           # 空白区域鼠标穿透
   opacity: 1.0                      # 不透明度 0.4 ~ 1.0
-  crawl: { enabled: true, idle_minutes: 5, speed: 14, zone: bottom, margin: 8 }
+  crawl: { enabled: true, idle_minutes: 5, speed: 14, zone: bottom, margin: 8, manual_seconds: 20 }
 
 persona:                            # 轻量数字人格
   card_file: "assets/persona.md"    # 人格卡，可直接编辑
@@ -186,7 +186,8 @@ desktop-pet-agent/
 
 2. **手动放 GIF/APNG**：在 `assets/animations/` 下按状态名放同名文件
    （`idle.gif`、`thinking.gif`、`speaking.gif`、`happy.gif`、`remind.gif`、
-   `working.gif`、`break.gif`、`sleep.gif`、`crawl.gif`、`shy.gif`、`warn.gif`、`rest.gif`），无需改代码。
+   `working.gif`、`break.gif`、`sleep.gif`、`crawl.gif`、`shy.gif`、`warn.gif`、`rest.gif`），无需改代码；
+   向右爬行会使用镜像素材 `crawl_r.gif`（生成脚本会自动产出，缺失时自动回退到 `crawl.gif`）。
    可选再放一份 16 帧版到 `assets/animations/hd/` 供精致模式使用；不放时精致模式自动回落到性能模式素材。
    窗口遮罩会按当前帧 alpha 自动重建，素材四周保留透明边距即可保证"空白区域可穿透"。
 
@@ -199,6 +200,7 @@ desktop-pet-agent/
 - **想加提醒**：双击宠物 →「番茄钟/提醒」页 → 选「每日定时」或「N 分钟后」→ 填标题 → 添加。
 - **想看聊过什么**：双击宠物 →「聊天记录」页，可按日期/角色/关键词筛选，导出 JSON 或 Markdown。
 - **休息时不想被打扰**：右键 →「🌙 休息模式」，会躺下盖被子睡觉，并暂停爬行、主动关心和自律监督。
+- **想让桌宠立刻爬一圈**：右键宠物或托盘 →「🐾 现在爬一会儿（一键爬行）」，也会自动往屏幕底边爬；数据面板的「🐾 爬一会儿」按钮同效。爬行期间不动键鼠没关系，到时自动停，想提前停就再点一次或左键戳它一下。
 - **想改爬行/透明度/帧率**：右键 →「⚙️ 设置」→「🎨 外观与行为」，保存即生效。
 - **想换动画质量**：同样在「🎨 外观与行为 → 动画质量」：精致模式（16 帧更顺滑）或性能模式（8 帧更省资源），选完保存立即生效。
 - **想导出数据**：双击宠物 →「导出」页，或「聊天记录」页单独导出对话。
