@@ -45,8 +45,8 @@ pet:
   y: -1
   opacity: 1.0
   always_on_top: true
-  idle_fps: 3
-  active_fps: 12
+  idle_fps: 60
+  active_fps: 60
   anim_mode: hd
   sleep_after_minutes: 30
   mouse_transparent: true

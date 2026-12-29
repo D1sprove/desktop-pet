@@ -225,11 +225,17 @@ class SettingsDialog(QDialog):
         op_row.addWidget(self.lbl_opacity)
 
         self.spin_idle_fps = QSpinBox()
-        self.spin_idle_fps.setRange(1, 10)
-        self.spin_idle_fps.setValue(int(pc.get("idle_fps", 3)))
+        self.spin_idle_fps.setRange(1, 60)
+        self.spin_idle_fps.setValue(int(pc.get("idle_fps", 60)))
         self.spin_active_fps = QSpinBox()
-        self.spin_active_fps.setRange(4, 30)
-        self.spin_active_fps.setValue(int(pc.get("active_fps", 12)))
+        self.spin_active_fps.setRange(1, 60)
+        self.spin_active_fps.setValue(int(pc.get("active_fps", 60)))
+        for _sp in (self.spin_idle_fps, self.spin_active_fps):
+            _sp.setSuffix(" fps")
+            _sp.setToolTip(
+                "播放帧率上限：默认 60，按素材自身节奏全速播放\n"
+                "（精致模式 60 帧素材、性能模式 30 帧素材）。\n"
+                "调低会按比例放慢动画，更省电、也更安静。")
         fps_row = QHBoxLayout()
         fps_row.addWidget(QLabel("待机帧率"))
         fps_row.addWidget(self.spin_idle_fps)
@@ -258,10 +264,10 @@ class SettingsDialog(QDialog):
         autoclose_row.addStretch(1)
         autoclose_row.addWidget(self.spin_chat_autoclose)
 
-        # 动画质量：精致模式 16 帧插帧 / 性能模式 8 帧原版
+        # 动画质量：精致模式 60 帧 / 性能模式 30 帧
         self.combo_anim = QComboBox()
-        self.combo_anim.addItem("精致模式（16 帧，更顺滑细腻）", "hd")
-        self.combo_anim.addItem("性能模式（8 帧，更省资源）", "perf")
+        self.combo_anim.addItem("精致模式（60 帧，更顺滑细腻）", "hd")
+        self.combo_anim.addItem("性能模式（30 帧，更省资源）", "perf")
         _anim_idx = self.combo_anim.findData(str(pc.get("anim_mode", "hd")).lower())
         self.combo_anim.setCurrentIndex(_anim_idx if _anim_idx >= 0 else 0)
         anim_row = QHBoxLayout()

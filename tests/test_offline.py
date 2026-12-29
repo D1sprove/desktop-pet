@@ -282,13 +282,24 @@ class TestPolish(unittest.TestCase):
         self.assertNotEqual((ANIM_DIR / "crawl.gif").read_bytes(),
                             (ANIM_DIR / "crawl_r.gif").read_bytes())
 
-    def test_hd_animations_are_16_frames(self):
-        from PIL import Image
+    def test_animations_frame_counts(self):
+        from PIL import Image, ImageSequence
         from app.animations import STATES
-        from app.utils import ANIM_HD_DIR
+        from app.utils import ANIM_DIR, ANIM_HD_DIR
         for s in STATES:
             with Image.open(ANIM_HD_DIR / f"{s}.gif") as im:
-                self.assertEqual(im.n_frames, 16, f"hd/{s}.gif 应为 16 帧")
+                self.assertEqual(im.n_frames, 60, f"hd/{s}.gif 应为 60 帧")
+            with Image.open(ANIM_DIR / f"{s}.gif") as im:
+                self.assertEqual(im.n_frames, 30, f"{s}.gif 应为 30 帧")
+        # 两套总周期一致、且各状态总时长符合基准（节奏不变）
+        import tools.gen_assets_from_image as gen
+        for s, (n, dur, _m) in gen.STATES.items():
+            total = n * dur
+            for d in (ANIM_DIR, ANIM_HD_DIR):
+                with Image.open(d / f"{s}.gif") as im:
+                    durs = [f.info.get("duration", 0) for f in ImageSequence.Iterator(im)]
+                self.assertAlmostEqual(sum(durs), total, delta=30,
+                                       msg=f"{d.name}/{s}.gif 总时长 {sum(durs)} != {total}")
 
     def test_anim_modes_switch(self):
         from app.animations import ANIM_MODES, normalize_anim_mode

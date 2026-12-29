@@ -455,8 +455,8 @@ def selftest(cfg: dict) -> int:
           f"缺 {missing_gifs}" if missing_gifs else f"{len(gifs)} 个")
     hd_missing = [f"{s}.gif" for s in STATES
                   if not (ANIM_HD_DIR / f"{s}.gif").exists()]
-    check("12 状态 16 帧动画齐全（精致模式）", not hd_missing,
-          f"缺 {hd_missing}" if hd_missing else "12 个 × 16 帧")
+    check("12 状态 60 帧动画齐全（精致模式）", not hd_missing,
+          f"缺 {hd_missing}" if hd_missing else "12 个 × 60 帧")
     check("休息睡觉专用立绘", (ASSETS_DIR / "poses" / "pose_rest.png").exists())
     missing_crawl_r = [str(d.name) for d in (ANIM_DIR, ANIM_HD_DIR)
                        if not (d / "crawl_r.gif").exists()]

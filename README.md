@@ -55,7 +55,7 @@ python main.py
 | 人格与上下文 | `app/chat.py` `config.yaml` | 内置 活泼/毒舌/学霸 三套 system prompt；上下文按 token 预算截断，超阈值用 pro 模型摘要压缩并持久化 |
 | 长期记忆 | `app/memory.py` | 记忆表（偏好/事实/禁忌）；每 N 轮后台交给 pro 模型抽取偏好；新对话按关键词召回记忆拼入 system |
 | 聊天记录 | `app/chat.py` `app/panel.py` | 全量对话存本地 SQLite，上下文压缩不删历史；面板按日期/角色/关键词筛选，支持 JSON / Markdown 导出与清空当前会话 |
-| 动画状态机 | `app/animations.py` | 12 状态：`idle / thinking / speaking / happy / remind / working / break / sleep / crawl / shy / warn / rest`；专用姿势 GIF + 呼吸/爬行/害羞等动作；待机降帧；休息与爬行不被瞌睡覆盖；**双动画质量模式**：精致模式（16 帧插帧，默认）/ 性能模式（原 8 帧，省资源），缺失自动回落 |
+| 动画状态机 | `app/animations.py` | 12 状态：`idle / thinking / speaking / happy / remind / working / break / sleep / crawl / shy / warn / rest`；专用姿势 GIF + 呼吸/爬行/害羞等动作；待机降帧；休息与爬行不被瞌睡覆盖；**双动画质量模式**：精致模式（60 帧，默认）/ 性能模式（30 帧，省资源），两套总周期一致、动作节奏不变，缺失自动回落 |
 | 戳一戳 | `app/pet_window.py` `main.py` | 左键短按（非拖拽）视为戳一戳，3 秒内连点 1/2/3+ 有不同害羞/开心反应；休息模式下只回「嘘…正在休息呢」 |
 | 爬行（闲置 + 一键） | `app/pet_window.py` `app/animations.py` | 键鼠空闲超阈值后沿屏幕底边（或右边）慢速爬行，一有操作立即停止；右键 / 托盘 / 数据面板的「🐾 现在爬一会儿」可一键立即爬 20 秒（`pet.crawl.manual_seconds` 可调），再点一次或左键戳一下停止；朝向跟随行进方向自动镜像（`crawl_r.gif`），动作带重心摇摆与前探起伏 |
 | 自律监督 | `app/focus.py` | 抓到前台运行娱乐软件（可编辑进程名单与监督时段）时切「认真提醒」立绘 + 气泡/托盘提示；带冷却避免刷屏；休息模式下暂停 |
@@ -83,9 +83,9 @@ personality:
   active: "lively"                  # lively / tsundere / scholar，也可自己加
 
 pet:
-  idle_fps: 3                       # 待机帧率（安静浮动）
-  active_fps: 12                    # 互动帧率
-  anim_mode: hd                     # hd=精致模式(16帧插帧) / perf=性能模式(8帧原版)
+  idle_fps: 60                      # 待机帧率上限（默认全速；调低可减速省电）
+  active_fps: 60                    # 互动帧率上限
+  anim_mode: hd                     # hd=精致模式(60帧) / perf=性能模式(30帧)
   sleep_after_minutes: 30           # 无操作切瞌睡
   mouse_transparent: true           # 空白区域鼠标穿透
   opacity: 1.0                      # 不透明度 0.4 ~ 1.0
@@ -141,7 +141,7 @@ desktop-pet-agent/
 │   └── utils.py             # 配置 / 日志 / SQLite / token 估算
 ├── assets/
 │   ├── animations/*.gif     # 性能模式：12 个状态动画（原帧数）
-│   ├── animations/hd/*.gif  # 精致模式：12 个状态动画（统一 16 帧插帧，总周期一致）
+│   ├── animations/hd/*.gif  # 精致模式：12 个状态动画（统一 60 帧，总周期一致）
 │   ├── poses/*.png          # 透明姿势立绘（blink/wave/crawl_a/crawl_b/shy/warn/rest）
 │   ├── persona.md           # 数字人格卡
 │   └── icons/tray.png
@@ -180,8 +180,8 @@ desktop-pet-agent/
    GIF 采用独立透明索引 + 二值透明，不会出现黑框或品红/白边。当前立绘为 AI 生成图像的优化重绘与精细抠图版本。
 
    **双动画模式**：脚本会同时输出两套 GIF ——
-   - 性能模式：`assets/animations/<state>.gif`（原有帧数，低占用）
-   - 精致模式：`assets/animations/hd/<state>.gif`（统一 16 帧，按半相位重采样插帧 + 亚像素位移，总周期与性能模式完全一致）
+   - 精致模式：`assets/animations/hd/<state>.gif`（统一 60 帧，由 16 帧关键动画循环按时间重采样展开 + 亚像素位移）
+   - 性能模式：`assets/animations/<state>.gif`（统一 30 帧，省资源）；两套总周期完全一致，动作节奏不变
 
    在「⚙️ 设置 → 🎨 外观与行为 → 动画质量」切换，保存后立即重载当前状态动画，无需重启。
 
@@ -189,7 +189,7 @@ desktop-pet-agent/
    （`idle.gif`、`thinking.gif`、`speaking.gif`、`happy.gif`、`remind.gif`、
    `working.gif`、`break.gif`、`sleep.gif`、`crawl.gif`、`shy.gif`、`warn.gif`、`rest.gif`），无需改代码；
    向右爬行会使用镜像素材 `crawl_r.gif`（生成脚本会自动产出，缺失时自动回退到 `crawl.gif`）。
-   可选再放一份 16 帧版到 `assets/animations/hd/` 供精致模式使用；不放时精致模式自动回落到性能模式素材。
+   可选再放一份 60 帧版到 `assets/animations/hd/` 供精致模式使用；不放时精致模式自动回落到性能模式素材。
    窗口遮罩会按当前帧 alpha 自动重建，素材四周保留透明边距即可保证"空白区域可穿透"。
 
 ---
@@ -203,6 +203,7 @@ desktop-pet-agent/
 - **休息时不想被打扰**：右键 →「🌙 休息模式」，会躺下盖被子睡觉，并暂停爬行、主动关心和自律监督。
 - **想让桌宠立刻爬一圈**：右键宠物或托盘 →「🐾 现在爬一会儿（一键爬行）」，也会自动往屏幕底边爬；数据面板的「🐾 爬一会儿」按钮同效。爬行期间不动键鼠没关系，到时自动停，想提前停就再点一次或左键戳它一下。
 - **想改爬行/透明度/帧率**：右键 →「⚙️ 设置」→「🎨 外观与行为」，保存即生效。
-- **想换动画质量**：同样在「🎨 外观与行为 → 动画质量」：精致模式（16 帧更顺滑）或性能模式（8 帧更省资源），选完保存立即生效。
+- **想换动画质量**：同样在「🎨 外观与行为 → 动画质量」：精致模式（60 帧更顺滑）或性能模式（30 帧更省资源），选完保存立即生效。
+- **帧率含义**：待机/互动帧率是播放上限，默认 60 表示按素材自身节奏全速播放（精致 60 帧 / 性能 30 帧总周期一致）；调低才会按比例放慢动画。
 - **想导出数据**：双击宠物 →「导出」页，或「聊天记录」页单独导出对话。
-- **内存/CPU**：空闲时动画自动降到 `idle_fps`，采集批量写库；可用 `python main.py --bench 40` 复测。
+- **内存/CPU**：可在设置里调低 `idle_fps` 让待机动画更省电，采集批量写库；可用 `python main.py --bench 40` 复测。

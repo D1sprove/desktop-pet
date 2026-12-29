@@ -3,11 +3,13 @@
 状态：idle / thinking / speaking / happy / remind / working / break / sleep
       crawl / shy / warn / rest
 - 支持两种动画质量模式：
-  * 精致模式 hd（默认）：assets/animations/hd/<state>.gif，统一 16 帧插帧
-  * 性能模式 perf：assets/animations/<state>.gif，原 8 帧（省资源）
+  * 精致模式 hd（默认）：assets/animations/hd/<state>.gif，统一 60 帧
+  * 性能模式 perf：assets/animations/<state>.gif，统一 30 帧（省资源）
+  两种模式总周期相同（动作节奏不变），只是帧密度不同。
   缺失对应文件时自动回落到性能模式素材。
 - 加载 GIF（QMovie），支持临时状态（带自动过期）+ 基础状态
-- 空闲自动降帧（idle_fps），活跃时恢复（active_fps）
+- 帧率上限：idle_fps（待机）/ active_fps（互动），默认等于素材原生帧率，
+  由模式上限（精致 60 / 性能 30）与素材每帧时长共同约束；调低可省电
 - 无操作超过 sleep_after_minutes 切打瞌睡动画
 """
 from __future__ import annotations
@@ -24,11 +26,12 @@ from app.utils import ANIM_DIR, ANIM_HD_DIR
 STATES = ("idle", "thinking", "speaking", "happy", "remind", "working",
           "break", "sleep", "crawl", "shy", "warn", "rest")
 
-# 动画质量模式：hd=精致（16 帧插帧），perf=性能（8 帧原版）
+# 动画质量模式：hd=精致（60 帧），perf=性能（30 帧）
 ANIM_MODES = {
-    "hd": "精致模式（16 帧）",
-    "perf": "性能模式（8 帧）",
+    "hd": "精致模式（60 帧）",
+    "perf": "性能模式（30 帧）",
 }
+MODE_MAX_FPS = {"hd": 60.0, "perf": 30.0}
 
 
 def normalize_anim_mode(mode) -> str:
@@ -119,8 +122,17 @@ class AnimationEngine(QObject):
         if not mv.isValid():
             return None, 0.0
         mv.setCacheMode(QMovie.CacheAll)
-        delay = mv.nextFrameDelay() or 100
-        return mv, 1000.0 / max(30, delay)
+        # 新建的 QMovie 还没定位到首帧时 nextFrameDelay() 返回 0，
+        # 先跳到第 0 帧拿到真实帧间隔，才能算出素材原生帧率用于限速。
+        delay = 0
+        try:
+            mv.jumpToFrame(0)
+            delay = int(mv.nextFrameDelay())
+        except Exception:
+            delay = 0
+        if delay <= 0:
+            delay = 100
+        return mv, 1000.0 / max(10, delay)
 
     def _load_movies(self):
         for mv in self._movies.values():
@@ -167,7 +179,7 @@ class AnimationEngine(QObject):
         return self._mode
 
     def reload_assets(self, mode: str | None = None):
-        """切换动画质量模式（hd 精致 16 帧 / perf 性能 8 帧）并立即重载当前状态。"""
+        """切换动画质量模式（hd 精致 60 帧 / perf 性能 30 帧）并立即重载当前状态。"""
         if mode is not None:
             self.cfg.setdefault("pet", {})["anim_mode"] = normalize_anim_mode(mode)
         cur = self._state or "idle"
@@ -185,19 +197,28 @@ class AnimationEngine(QObject):
         return bool(self._movies)
 
     # ---------------------------------------------------------- 帧率
-    def _fps(self) -> int:
-        """只在临时状态（说话/思考/提醒等真实互动）用高帧率，
-        待机（idle/working/break/sleep）一律用 idle_fps，避免平时太活跃。"""
+    def _fps(self) -> float:
+        """播放帧率上限：待机用 idle_fps、临时互动用 active_fps（默认都 60），
+        且不超过当前模式上限（精致 60 / 性能 30）与素材原生帧率。
+
+        默认等于素材原生帧率 -> QMovie 以 100% 原速播放，动作节奏与原版一致；
+        把 idle_fps / active_fps 调低则按比例减速，适合想更省电或更安静时。
+        """
         pc = self.cfg.get("pet", {})
-        return int(pc.get("active_fps", 24) if self._override
-                   else pc.get("idle_fps", 6))
+        cap = float(pc.get("active_fps", 60) if self._override
+                    else pc.get("idle_fps", 60))
+        mode_max = MODE_MAX_FPS.get(self._mode, 60.0)
+        native = float(self._native_fps.get(self._state, 0) or 0)
+        if native > 0:
+            return min(cap, mode_max, native)
+        return min(cap, mode_max)
 
     def _apply_speed(self):
         mv = self._movies.get(self._state)
         if not mv:
             return
         native = self._native_fps.get(self._state, 10.0)
-        speed = max(10, int(100 * self._fps() / native))
+        speed = max(10, int(round(100 * self._fps() / native)))
         if abs(mv.speed() - speed) > 5:
             mv.setSpeed(speed)
 
