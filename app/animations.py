@@ -1,8 +1,12 @@
 """Task 6：动画状态机。
 
 状态：idle / thinking / speaking / happy / remind / working / break / sleep
-- 加载 assets/animations/<state>.gif（QMovie）
-- 支持临时状态（带自动过期）+ 基础状态（番茄钟 / 瞌睡 / 空闲）
+      crawl / shy / warn / rest
+- 支持两种动画质量模式：
+  * 精致模式 hd（默认）：assets/animations/hd/<state>.gif，统一 16 帧插帧
+  * 性能模式 perf：assets/animations/<state>.gif，原 8 帧（省资源）
+  缺失对应文件时自动回落到性能模式素材。
+- 加载 GIF（QMovie），支持临时状态（带自动过期）+ 基础状态
 - 空闲自动降帧（idle_fps），活跃时恢复（active_fps）
 - 无操作超过 sleep_after_minutes 切打瞌睡动画
 """
@@ -15,10 +19,20 @@ from PySide6.QtCore import QObject, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QMovie, QPainter, QPixmap
 from PySide6.QtWidgets import QLabel
 
-from app.utils import ANIM_DIR
+from app.utils import ANIM_DIR, ANIM_HD_DIR
 
 STATES = ("idle", "thinking", "speaking", "happy", "remind", "working",
           "break", "sleep", "crawl", "shy", "warn", "rest")
+
+# 动画质量模式：hd=精致（16 帧插帧），perf=性能（8 帧原版）
+ANIM_MODES = {
+    "hd": "精致模式（16 帧）",
+    "perf": "性能模式（8 帧）",
+}
+
+
+def normalize_anim_mode(mode) -> str:
+    return "perf" if str(mode).strip().lower() == "perf" else "hd"
 
 # 状态显示名
 STATE_LABEL = {
@@ -70,6 +84,9 @@ class AnimationEngine(QObject):
         self._override_until = 0.0
         self._last_input_ts = time.time()
         self._low_fps = False
+        self._mode = normalize_anim_mode(
+            (cfg.get("pet", {}) or {}).get("anim_mode", "hd"))
+        self._fallback_timer = None
 
         self._load_movies()
 
@@ -82,9 +99,26 @@ class AnimationEngine(QObject):
 
     # ---------------------------------------------------------- 素材
     def _load_movies(self):
+        for mv in self._movies.values():
+            try:
+                mv.stop()
+            except Exception:
+                pass
+        self._movies = {}
+        self._native_fps = {}
+        self._mode = normalize_anim_mode(
+            (self.cfg.get("pet", {}) or {}).get("anim_mode", "hd"))
         for s in STATES:
-            path = ANIM_DIR / f"{s}.gif"
-            if not path.exists():
+            path = None
+            if self._mode == "hd":
+                cand = ANIM_HD_DIR / f"{s}.gif"
+                if cand.exists():
+                    path = cand
+            if path is None:
+                cand = ANIM_DIR / f"{s}.gif"
+                if cand.exists():
+                    path = cand
+            if path is None:
                 continue
             mv = QMovie(str(path))
             if not mv.isValid():
@@ -93,11 +127,26 @@ class AnimationEngine(QObject):
             delay = mv.nextFrameDelay() or 100
             self._native_fps[s] = 1000.0 / max(30, delay)
             self._movies[s] = mv
-        if not self._movies:
+        if not self._movies and self._fallback_timer is None:
             # 没有任何素材 -> 用定时器驱动兜底重绘
             self._fallback_timer = QTimer(self)
             self._fallback_timer.timeout.connect(self._draw_fallback)
             self._fallback_timer.start(600)
+
+    @property
+    def mode(self) -> str:
+        return self._mode
+
+    def reload_assets(self, mode: str | None = None):
+        """切换动画质量模式（hd 精致 16 帧 / perf 性能 8 帧）并立即重载当前状态。"""
+        if mode is not None:
+            self.cfg.setdefault("pet", {})["anim_mode"] = normalize_anim_mode(mode)
+        cur = self._state or "idle"
+        self._load_movies()
+        if self._movies:
+            self.apply_state(cur, force=True)
+        else:
+            self._draw_fallback()
 
     def _draw_fallback(self):
         self.label.setPixmap(_fallback_pixmap(self._state))

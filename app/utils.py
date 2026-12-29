@@ -20,6 +20,7 @@ ROOT_DIR = APP_DIR.parent
 DATA_DIR = ROOT_DIR / "data"
 ASSETS_DIR = ROOT_DIR / "assets"
 ANIM_DIR = ASSETS_DIR / "animations"
+ANIM_HD_DIR = ANIM_DIR / "hd"          # 精致模式：16 帧插帧动画
 ICON_DIR = ASSETS_DIR / "icons"
 DB_PATH = DATA_DIR / "pet.db"
 LOG_PATH = DATA_DIR / "app.log"
@@ -80,6 +81,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "always_on_top": True,
         "idle_fps": 3,
         "active_fps": 12,
+        "anim_mode": "hd",            # hd=精致模式(16帧) / perf=性能模式(8帧)
         "sleep_after_minutes": 30,    # 无操作进入瞌睡
         "mouse_transparent": True,
         "crawl": {

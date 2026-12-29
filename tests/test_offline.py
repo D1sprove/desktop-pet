@@ -271,10 +271,32 @@ class TestPolish(unittest.TestCase):
 
     def test_assets_complete(self):
         from app.animations import STATES
-        from app.utils import ANIM_DIR, ASSETS_DIR
+        from app.utils import ANIM_DIR, ANIM_HD_DIR, ASSETS_DIR
         for s in STATES:
             self.assertTrue((ANIM_DIR / f"{s}.gif").exists(), f"缺 {s}.gif")
+            self.assertTrue((ANIM_HD_DIR / f"{s}.gif").exists(), f"缺 hd/{s}.gif")
         self.assertTrue((ASSETS_DIR / "poses" / "pose_rest.png").exists())
+
+    def test_hd_animations_are_16_frames(self):
+        from PIL import Image
+        from app.animations import STATES
+        from app.utils import ANIM_HD_DIR
+        for s in STATES:
+            with Image.open(ANIM_HD_DIR / f"{s}.gif") as im:
+                self.assertEqual(im.n_frames, 16, f"hd/{s}.gif 应为 16 帧")
+
+    def test_anim_modes_switch(self):
+        from app.animations import ANIM_MODES, normalize_anim_mode
+        from PySide6.QtCore import QCoreApplication
+        from PySide6.QtGui import QMovie
+        from app.utils import ANIM_DIR, ANIM_HD_DIR
+        self.assertEqual(set(ANIM_MODES), {"hd", "perf"})
+        self.assertEqual(normalize_anim_mode("perf"), "perf")
+        self.assertEqual(normalize_anim_mode("anything"), "hd")
+        # 两套素材都能被 QMovie 正常解析
+        for d in (ANIM_DIR, ANIM_HD_DIR):
+            mv = QMovie(str(d / "idle.gif"))
+            self.assertTrue(mv.isValid(), f"{d}/idle.gif 无法加载")
 
     def test_behavior_config_keys(self):
         from app.utils import DEFAULT_CONFIG
@@ -282,6 +304,7 @@ class TestPolish(unittest.TestCase):
         self.assertIn("crawl", DEFAULT_CONFIG["pet"])
         self.assertIn("quiet_hours", DEFAULT_CONFIG["persona"])
         self.assertIn("active_hours", DEFAULT_CONFIG["focus"])
+        self.assertEqual(DEFAULT_CONFIG["pet"].get("anim_mode"), "hd")
 
 
 if __name__ == "__main__":

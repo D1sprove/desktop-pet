@@ -277,7 +277,7 @@ class PetApp:
         self.pet.setWindowOpacity(float(pc.get("opacity", 1.0)))
         self.pet.set_mouse_transparent(bool(pc.get("mouse_transparent", True)))
         self.pet.set_crawl_enabled(bool(pc.get("crawl", {}).get("enabled", True)))
-        self.pet.engine.apply_state(self.pet.engine.state, force=True)
+        self.pet.engine.reload_assets(pc.get("anim_mode", "hd"))
         self._refresh_context()
         self.pet.say("设置已保存，来聊两句吧～" if self.client.available
                      else "已保存，但仍未检测到 Key（离线模式）", 6000)
@@ -436,12 +436,16 @@ def selftest(cfg: dict) -> int:
 
     # 动画素材
     import re
-    from app.utils import ANIM_DIR, ASSETS_DIR, CONFIG_PATH
+    from app.utils import ANIM_DIR, ANIM_HD_DIR, ASSETS_DIR, CONFIG_PATH
     from app.animations import STATES
     gifs = sorted(p.name for p in ANIM_DIR.glob("*.gif"))
     missing_gifs = [f"{s}.gif" for s in STATES if not (ANIM_DIR / f"{s}.gif").exists()]
-    check("12 状态动画素材齐全", not missing_gifs,
+    check("12 状态动画素材齐全（性能模式）", not missing_gifs,
           f"缺 {missing_gifs}" if missing_gifs else f"{len(gifs)} 个")
+    hd_missing = [f"{s}.gif" for s in STATES
+                  if not (ANIM_HD_DIR / f"{s}.gif").exists()]
+    check("12 状态 16 帧动画齐全（精致模式）", not hd_missing,
+          f"缺 {hd_missing}" if hd_missing else "12 个 × 16 帧")
     check("休息睡觉专用立绘", (ASSETS_DIR / "poses" / "pose_rest.png").exists())
 
     # 配置文件整洁度 / 密钥安全

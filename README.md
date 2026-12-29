@@ -35,7 +35,7 @@ python main.py
 | `python main.py --bench 40` | 进程内实测 CPU / 内存（验收标准：CPU < 5%，内存 < 200MB） |
 | `python main.py --smoke 8` | 离屏冒烟测试，运行 N 秒自动退出 |
 | `python main.py --set-key sk-xxx` | 命令行把 Key 写入 .env 并退出 |
-| `python -m unittest discover -s tests` | 20 项离线逻辑测试（不需要 API Key） |
+| `python -m unittest discover -s tests` | 22 项离线逻辑测试（不需要 API Key） |
 | `python tools/screenshot.py` | 生成 `assets/preview_*.png` 预览图 |
 
 实测结果（本机，offscreen 模式）：**CPU 平均 1.36%（单核口径 0.04%），内存峰值 70.4 MB，均达标**。
@@ -47,13 +47,13 @@ python main.py
 | 模块 | 文件 | 功能 |
 |---|---|---|
 | 脚手架/配置 | `main.py` `app/utils.py` | config.yaml 加载（含 .env）、SQLite WAL 初始化、滚动日志；保存时自动剥离 API Key 与废弃顶层键 |
-| API 接入设置 | `app/settings.py` | 图形化填 API Key / 接口地址 / flash·pro 模型 / 思考强度 / 人格；一键"测试连接"；自律监督名单编辑；外观与行为（不透明度、帧率、鼠标穿透、爬行、主动关心、安静时段） |
+| API 接入设置 | `app/settings.py` | 图形化填 API Key / 接口地址 / flash·pro 模型 / 思考强度 / 人格；一键"测试连接"；自律监督名单编辑；外观与行为（不透明度、动画质量、帧率、鼠标穿透、爬行、主动关心、安静时段） |
 | 宠物窗口 | `app/pet_window.py` | 无边框/透明/置顶/不进任务栏；Alpha 遮罩实现"空白区域鼠标穿透"；拖拽 + 位置记忆；托盘菜单；独立气泡窗口（支持流式追加）；圆角多行自适应聊天卡片 |
 | 流式对话 | `app/chat.py` | openai 兼容封装 DeepSeek；QThread 流式输出 → 气泡逐字显示；flash 闲聊 / pro 摘要；离线兜底回复 |
 | 人格与上下文 | `app/chat.py` `config.yaml` | 内置 活泼/毒舌/学霸 三套 system prompt；上下文按 token 预算截断，超阈值用 pro 模型摘要压缩并持久化 |
 | 长期记忆 | `app/memory.py` | 记忆表（偏好/事实/禁忌）；每 N 轮后台交给 pro 模型抽取偏好；新对话按关键词召回记忆拼入 system |
 | 聊天记录 | `app/chat.py` `app/panel.py` | 全量对话存本地 SQLite，上下文压缩不删历史；面板按日期/角色/关键词筛选，支持 JSON / Markdown 导出与清空当前会话 |
-| 动画状态机 | `app/animations.py` | 12 状态：`idle / thinking / speaking / happy / remind / working / break / sleep / crawl / shy / warn / rest`；专用姿势 GIF + 呼吸/爬行/害羞等动作；待机降帧；休息与爬行不被瞌睡覆盖 |
+| 动画状态机 | `app/animations.py` | 12 状态：`idle / thinking / speaking / happy / remind / working / break / sleep / crawl / shy / warn / rest`；专用姿势 GIF + 呼吸/爬行/害羞等动作；待机降帧；休息与爬行不被瞌睡覆盖；**双动画质量模式**：精致模式（16 帧插帧，默认）/ 性能模式（原 8 帧，省资源），缺失自动回落 |
 | 戳一戳 | `app/pet_window.py` `main.py` | 左键短按（非拖拽）视为戳一戳，3 秒内连点 1/2/3+ 有不同害羞/开心反应；休息模式下只回「嘘…正在休息呢」 |
 | 闲置爬行 | `app/pet_window.py` | 键鼠空闲超过阈值后，沿屏幕底边（或右边）用专用爬行姿势慢速移动；一有操作立即停止，不影响工作 |
 | 自律监督 | `app/focus.py` | 抓到前台运行娱乐软件（可编辑进程名单与监督时段）时切「认真提醒」立绘 + 气泡/托盘提示；带冷却避免刷屏；休息模式下暂停 |
@@ -83,6 +83,7 @@ personality:
 pet:
   idle_fps: 3                       # 待机帧率（安静浮动）
   active_fps: 12                    # 互动帧率
+  anim_mode: hd                     # hd=精致模式(16帧插帧) / perf=性能模式(8帧原版)
   sleep_after_minutes: 30           # 无操作切瞌睡
   mouse_transparent: true           # 空白区域鼠标穿透
   opacity: 1.0                      # 不透明度 0.4 ~ 1.0
@@ -136,7 +137,8 @@ desktop-pet-agent/
 │   ├── animations.py        # 12 状态动画状态机
 │   └── utils.py             # 配置 / 日志 / SQLite / token 估算
 ├── assets/
-│   ├── animations/*.gif     # 12 个状态动画
+│   ├── animations/*.gif     # 性能模式：12 个状态动画（原帧数）
+│   ├── animations/hd/*.gif  # 精致模式：12 个状态动画（统一 16 帧插帧，总周期一致）
 │   ├── poses/*.png          # 透明姿势立绘（blink/wave/crawl_a/crawl_b/shy/warn/rest）
 │   ├── persona.md           # 数字人格卡
 │   └── icons/tray.png
@@ -145,7 +147,7 @@ desktop-pet-agent/
 │   ├── courses.json         # 课表
 │   └── app.log
 ├── tools/                   # gen_assets / gen_assets_from_image / bench / screenshot
-└── tests/test_offline.py    # 离线单测（20 项）
+└── tests/test_offline.py    # 离线单测（22 项）
 ```
 
 ---
@@ -174,9 +176,16 @@ desktop-pet-agent/
 
    GIF 采用独立透明索引 + 二值透明，不会出现黑框或品红/白边。当前立绘为 AI 生成图像的优化重绘与精细抠图版本。
 
+   **双动画模式**：脚本会同时输出两套 GIF ——
+   - 性能模式：`assets/animations/<state>.gif`（原有帧数，低占用）
+   - 精致模式：`assets/animations/hd/<state>.gif`（统一 16 帧，按半相位重采样插帧 + 亚像素位移，总周期与性能模式完全一致）
+
+   在「⚙️ 设置 → 🎨 外观与行为 → 动画质量」切换，保存后立即重载当前状态动画，无需重启。
+
 2. **手动放 GIF/APNG**：在 `assets/animations/` 下按状态名放同名文件
    （`idle.gif`、`thinking.gif`、`speaking.gif`、`happy.gif`、`remind.gif`、
    `working.gif`、`break.gif`、`sleep.gif`、`crawl.gif`、`shy.gif`、`warn.gif`、`rest.gif`），无需改代码。
+   可选再放一份 16 帧版到 `assets/animations/hd/` 供精致模式使用；不放时精致模式自动回落到性能模式素材。
    窗口遮罩会按当前帧 alpha 自动重建，素材四周保留透明边距即可保证"空白区域可穿透"。
 
 ---
@@ -189,5 +198,6 @@ desktop-pet-agent/
 - **想看聊过什么**：双击宠物 →「聊天记录」页，可按日期/角色/关键词筛选，导出 JSON 或 Markdown。
 - **休息时不想被打扰**：右键 →「🌙 休息模式」，会躺下盖被子睡觉，并暂停爬行、主动关心和自律监督。
 - **想改爬行/透明度/帧率**：右键 →「⚙️ 设置」→「🎨 外观与行为」，保存即生效。
+- **想换动画质量**：同样在「🎨 外观与行为 → 动画质量」：精致模式（16 帧更顺滑）或性能模式（8 帧更省资源），选完保存立即生效。
 - **想导出数据**：双击宠物 →「导出」页，或「聊天记录」页单独导出对话。
 - **内存/CPU**：空闲时动画自动降到 `idle_fps`，采集批量写库；可用 `python main.py --bench 40` 复测。

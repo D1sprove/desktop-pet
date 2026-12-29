@@ -141,6 +141,16 @@ class SettingsDialog(QDialog):
         self.chk_passthrough = QCheckBox("空白区域鼠标穿透")
         self.chk_passthrough.setChecked(bool(pc.get("mouse_transparent", True)))
 
+        # 动画质量：精致模式 16 帧插帧 / 性能模式 8 帧原版
+        self.combo_anim = QComboBox()
+        self.combo_anim.addItem("精致模式（16 帧，更顺滑细腻）", "hd")
+        self.combo_anim.addItem("性能模式（8 帧，更省资源）", "perf")
+        _anim_idx = self.combo_anim.findData(str(pc.get("anim_mode", "hd")).lower())
+        self.combo_anim.setCurrentIndex(_anim_idx if _anim_idx >= 0 else 0)
+        anim_row = QHBoxLayout()
+        anim_row.addWidget(QLabel("动画质量"))
+        anim_row.addWidget(self.combo_anim, 1)
+
         self.chk_crawl = QCheckBox("闲置时沿屏幕边缘缓慢爬行")
         self.chk_crawl.setChecked(bool(crawl.get("enabled", True)))
         self.spin_crawl_idle = QSpinBox()
@@ -175,6 +185,7 @@ class SettingsDialog(QDialog):
         ab.setSpacing(8)
         ab.addWidget(QLabel("不透明度："))
         ab.addLayout(op_row)
+        ab.addLayout(anim_row)
         ab.addLayout(fps_row)
         ab.addWidget(self.chk_passthrough)
         ab.addLayout(crawl_row)
@@ -266,6 +277,7 @@ class SettingsDialog(QDialog):
         pc["opacity"] = round(self.sld_opacity.value() / 100.0, 2)
         pc["idle_fps"] = self.spin_idle_fps.value()
         pc["active_fps"] = self.spin_active_fps.value()
+        pc["anim_mode"] = self.combo_anim.currentData() or "hd"
         pc["mouse_transparent"] = self.chk_passthrough.isChecked()
         cr = pc.setdefault("crawl", {})
         cr["enabled"] = self.chk_crawl.isChecked()

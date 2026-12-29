@@ -47,6 +47,7 @@ pet:
   always_on_top: true
   idle_fps: 3
   active_fps: 12
+  anim_mode: hd
   sleep_after_minutes: 30
   mouse_transparent: true
   crawl:

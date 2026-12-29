@@ -7,7 +7,9 @@
 1. 洪水填充去除纯白背景（从四角出发）
 2. 连通域分析只保留最大的角色主体（去掉气泡文字 / 水印等杂块）
 3. 自动裁剪 -> assets/pet_base.png
-4. 按状态机生成 8 个状态的 GIF（idle/thinking/speaking/happy/remind/working/break/sleep）
+4. 按状态机生成 12 个状态的 GIF（idle/thinking/speaking/happy/remind/working/break/sleep/crawl/shy/warn/rest）
+   - 性能模式：assets/animations/<state>.gif（原帧数，省资源）
+   - 精致模式：assets/animations/hd/<state>.gif（统一 16 帧，按半相位重采样插帧，总时长不变）
 5. 用角色头像生成托盘图标
 """
 from __future__ import annotations
@@ -22,17 +24,23 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
 ANIM_DIR = ROOT / "assets" / "animations"
+HD_DIR = ANIM_DIR / "hd"          # 精致模式：16 帧插帧版
 ICON_DIR = ROOT / "assets" / "icons"
 POSES_DIR = ROOT / "assets" / "poses"
 SRC_DEFAULT = ROOT / "assets" / "source_character.png"
 ANIM_DIR.mkdir(parents=True, exist_ok=True)
+HD_DIR.mkdir(parents=True, exist_ok=True)
 ICON_DIR.mkdir(parents=True, exist_ok=True)
 POSES_DIR.mkdir(parents=True, exist_ok=True)
 
 W, H = 180, 200          # 与 config.yaml pet.width/height 一致
 MAGIC = (255, 0, 255)    # 背景标记色
 
+HD_FRAMES = 16           # 精致模式统一 16 帧（原 8 帧按半相位插帧）
+BASE_SLOTS = 8           # 关键帧序列基准长度
+
 # 状态 -> (帧数, 每帧ms, 动作)   幅度已调低：待机时安静浮动，不乱跳
+# 帧数为性能模式（省资源）的帧数；精致模式固定 16 帧、总时长保持一致。
 STATES = {
     "idle":     (12, 160, "bob"),
     "thinking": (8, 200, "tilt"),
@@ -159,7 +167,7 @@ def fit_character(base: Image.Image) -> Image.Image:
 
 def frame(base: Image.Image, dy: float, dx: float = 0.0,
           tilt: float = 0.0, squash: float = 1.0,
-          brightness: float = 1.0) -> Image.Image:
+          brightness: float = 1.0, subpixel: bool = False) -> Image.Image:
     im = base
     if abs(tilt) > 0.05:
         im = im.rotate(tilt, resample=Image.BICUBIC, expand=False)
@@ -169,7 +177,14 @@ def frame(base: Image.Image, dy: float, dx: float = 0.0,
     if abs(brightness - 1.0) > 0.01:
         im = ImageEnhance.Brightness(im).enhance(brightness)
     out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    out.alpha_composite(im, (int(dx), int(dy)))
+    if subpixel and (abs(dx - round(dx)) > 1e-3 or abs(dy - round(dy)) > 1e-3):
+        # 亚像素平移 + 双三次重采样：插帧后的半相位帧有真实位移，动作更顺滑
+        shifted = im.transform((W, H), Image.AFFINE,
+                               (1, 0, -dx, 0, 1, -dy),
+                               resample=Image.BICUBIC)
+        out.alpha_composite(shifted)
+    else:
+        out.alpha_composite(im, (int(dx), int(dy)))
     return out
 
 
@@ -254,8 +269,8 @@ def discover_poses(ref: Image.Image) -> dict:
     return poses
 
 
-def _pose_sequence(state: str, poses: dict, n: int) -> list:
-    """按状态挑选关键帧序列，形成真正的表情/动作变化（而不只是整体位移）。"""
+def _base_seq8(state: str, poses: dict) -> list:
+    """8 槽关键帧基准序列：精致模式 16 帧按时间重采样，等于在原 8 帧之间补半相位帧。"""
     base = poses["base"]
     named = {k: v for k, v in poses.items() if k != "base"}
     blink = next((v for k, v in named.items() if "blink" in k), None)
@@ -267,6 +282,58 @@ def _pose_sequence(state: str, poses: dict, n: int) -> list:
 
     def _pick(tag: str):
         return next((v for k, v in named.items() if tag in k), None)
+
+    if state == "crawl" and crawl:
+        return [crawl[i % len(crawl)] for i in range(BASE_SLOTS)]
+    if state in ("shy", "warn", "rest"):
+        special = _pick(state)
+        if special:
+            return [special] * BASE_SLOTS
+        if state == "rest" and blink:
+            return [blink, blink, base, blink, blink, blink, base, blink]
+        return [base] * BASE_SLOTS
+    if state == "idle" and blink:
+        seq = [base] * BASE_SLOTS
+        seq[4] = blink
+        seq[5] = blink
+        return seq
+    if state == "happy" and wave:
+        return [base, wave, wave, wave, wave, base, wave, wave]
+    if state == "speaking" and wave:
+        return [base, wave, base, blink or base,
+                base, wave, base, blink or base]
+    if state == "sleep" and blink:
+        return [blink, blink, base, blink, blink, blink, base, blink]
+    if state == "remind" and wave:
+        return [wave, base] * 4
+    if state in ("working", "break") and blink:
+        return [base, base, base, blink, base, base, base, base]
+    if other:
+        return [base, other[0], base, base, base, other[0], base, base]
+    return [base] * BASE_SLOTS
+
+
+def _pose_sequence(state: str, poses: dict, n: int) -> list:
+    """按状态挑选关键帧序列，形成真正的表情/动作变化（而不只是整体位移）。
+
+    - 性能模式：完全沿用原帧数与原关键帧分布，观感与旧版一致；
+    - 精致模式（16 帧）：以 8 槽基准序列按时间重采样，每帧时长减半、总周期不变。
+    """
+    base = poses["base"]
+    named = {k: v for k, v in poses.items() if k != "base"}
+    blink = next((v for k, v in named.items() if "blink" in k), None)
+    wave = next((v for k, v in named.items() if "wave" in k), None)
+    crawl = [v for k, v in named.items() if "crawl" in k]
+    other = [v for k, v in named.items()
+             if not any(t in k for t in ("blink", "wave", "crawl",
+                                        "shy", "warn", "rest"))]
+
+    def _pick(tag: str):
+        return next((v for k, v in named.items() if tag in k), None)
+
+    if n == HD_FRAMES:
+        seq8 = _base_seq8(state, poses)
+        return [seq8[i * len(seq8) // n] for i in range(n)]
 
     if state == "crawl":
         return [crawl[i % len(crawl)] for i in range(n)] if crawl else [base] * n
@@ -307,52 +374,78 @@ def _pose_sequence(state: str, poses: dict, n: int) -> list:
 
 
 def build_state(base: Image.Image, state: str, n: int, dur: int, motion: str,
-                poses: dict | None = None):
+                poses: dict | None = None, out_dir: Path | None = None,
+                durations: list | None = None):
+    hd_mode = n == HD_FRAMES
     seq = _pose_sequence(state, poses or {"base": base}, n)
     frames = []
     for i in range(n):
-        t = i / n
+        # 精致模式错开相位，避免对称运动在 16 采样点里出现完全重复帧
+        t = (i + (0.04 if hd_mode else 0.0)) / n
         cur = seq[i % len(seq)]
+
+        def _f(dy=0.0, dx=0.0, tilt=0.0, squash=1.0, brightness=1.0):
+            if hd_mode:
+                # 亚像素微摆（<0.5px 肉眼不可见），保证 16 帧都是独立有效帧
+                dx += 0.45 * math.sin(2 * math.pi * t + 0.8)
+            return frame(cur, dy=dy, dx=dx, tilt=tilt, squash=squash,
+                         brightness=brightness, subpixel=hd_mode)
+
         if motion == "bob":
-            f = frame(cur, dy=math.sin(t * 2 * math.pi) * 2)
+            f = _f(dy=math.sin(t * 2 * math.pi) * 2)
         elif motion == "tilt":
-            f = frame(cur, dy=math.sin(t * 2 * math.pi) * 1.2,
-                      tilt=math.sin(t * 2 * math.pi) * 1.2)
+            f = _f(dy=math.sin(t * 2 * math.pi) * 1.2,
+                   tilt=math.sin(t * 2 * math.pi) * 1.2)
         elif motion == "talk":
-            f = frame(cur, dy=math.sin(t * 4 * math.pi) * 1.2,
-                      squash=1 + 0.015 * math.sin(t * 4 * math.pi))
+            f = _f(dy=math.sin(t * 4 * math.pi) * 1.2,
+                   squash=1 + 0.015 * math.sin(t * 4 * math.pi))
         elif motion == "jump":
-            f = frame(cur, dy=-abs(math.sin(t * 2 * math.pi)) * 12)
+            f = _f(dy=-abs(math.sin(t * 2 * math.pi)) * 12)
         elif motion == "shake":
-            f = frame(cur, dy=0, dx=math.sin(t * 4 * math.pi) * 6)
+            f = _f(dy=0, dx=math.sin(t * 4 * math.pi) * 6)
         elif motion == "sleep":
-            f = frame(cur, dy=math.sin(t * 2 * math.pi) * 1.5, tilt=2.0,
-                      brightness=0.75)
+            f = _f(dy=math.sin(t * 2 * math.pi) * 1.5, tilt=2.0,
+                   brightness=0.75)
         elif motion == "crawl":
             # 轻微起伏 + 左右挪动，配合四肢着地关键帧形成缓慢爬行感
-            f = frame(cur, dy=-abs(math.sin(t * 4 * math.pi)) * 2.2,
-                      dx=math.sin(t * 2 * math.pi) * 2.0,
-                      tilt=math.sin(t * 4 * math.pi) * 0.8)
+            f = _f(dy=-abs(math.sin(t * 4 * math.pi)) * 2.2,
+                   dx=math.sin(t * 2 * math.pi) * 2.0,
+                   tilt=math.sin(t * 4 * math.pi) * 0.8)
         elif motion == "shy":
-            f = frame(cur, dy=math.sin(t * 2 * math.pi) * 1.2,
-                      dx=math.sin(t * 4 * math.pi) * 1.5,
-                      tilt=math.sin(t * 4 * math.pi) * 1.0)
+            f = _f(dy=math.sin(t * 2 * math.pi) * 1.2,
+                   dx=math.sin(t * 4 * math.pi) * 1.5,
+                   tilt=math.sin(t * 4 * math.pi) * 1.0)
         elif motion == "warn":
-            f = frame(cur, dy=-abs(math.sin(t * 2 * math.pi)) * 1.5,
-                      tilt=math.sin(t * 2 * math.pi) * 0.6)
+            f = _f(dy=-abs(math.sin(t * 2 * math.pi)) * 1.5,
+                   tilt=math.sin(t * 2 * math.pi) * 0.6)
         elif motion == "rest":
             # 躺下盖被子：极缓慢的呼吸起伏，营造安稳睡眠感
             breath = math.sin(t * 2 * math.pi)
-            f = frame(cur, dy=breath * 1.2,
-                      squash=1 + 0.012 * breath,
-                      brightness=0.92)
+            f = _f(dy=breath * 1.2,
+                   squash=1 + 0.012 * breath,
+                   brightness=0.92)
         else:
-            f = frame(cur, dy=0)
+            f = _f(dy=0)
         frames.append(f)
 
-    out = ANIM_DIR / f"{state}.gif"
-    save_gif(frames, out, [dur] * n)
+    out = (out_dir or ANIM_DIR) / f"{state}.gif"
+    save_gif(frames, out, durations or [dur] * n)
     return out
+
+
+def hd_durations(n: int, dur: int) -> list[int]:
+    """精致模式每帧时长表：16 帧总周期与性能模式完全一致（GIF 以 10ms 为粒度）。"""
+    total = n * dur
+    base = (total // 10 // HD_FRAMES) * 10
+    base = max(10, base)
+    durs = [base] * HD_FRAMES
+    rem = total - base * HD_FRAMES
+    idx = 0
+    while rem >= 10 and idx < HD_FRAMES:
+        durs[idx] += 10
+        rem -= 10
+        idx += 1
+    return durs
 
 
 def build_tray_icon(base: Image.Image):
@@ -425,7 +518,12 @@ def main():
     base = poses["base"]
     for state, (n, dur, motion) in STATES.items():
         p = build_state(base, state, n, dur, motion, poses)
-        print(f"   {state}.gif  {p.stat().st_size/1024:.0f} KB")
+        hd_durs = hd_durations(n, dur)
+        hp = build_state(base, state, HD_FRAMES, hd_durs[-1], motion, poses,
+                         HD_DIR, durations=hd_durs)
+        print(f"   {state}.gif  性能 {n}帧/{p.stat().st_size/1024:.0f} KB"
+              f"  |  hd/{state}.gif  精致 {HD_FRAMES}帧/{sum(hd_durs)}ms/"
+              f"{hp.stat().st_size/1024:.0f} KB")
 
     print("3) 托盘图标 …")
     print("  ", build_tray_icon(cut))
