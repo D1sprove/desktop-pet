@@ -21,8 +21,9 @@ from app.persona import ProactiveScheduler
 from app.pet_window import PetWindow, build_tray
 from app.pomodoro import PHASE_STATE, Pomodoro
 from app.schedule_manager import ScheduleManager
-from app.utils import (LOG_PATH, fmt_duration, get_db, init_db, load_config,
-                       save_config, setup_logging, today_str)
+from app.utils import (LOG_PATH, fmt_duration, get_db, hide_console_window,
+                       init_db, load_config, save_config, setup_logging,
+                       today_str)
 
 APP_NAME = "DesktopPetAgent"
 
@@ -500,6 +501,9 @@ def main() -> int:
         return 0
 
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
+    # 双击 start.bat 启动时隐藏控制台黑框（调试想保留控制台可设 PET_KEEP_CONSOLE=1）
+    if os.environ.get("PET_HIDE_CONSOLE") == "1" and os.environ.get("PET_KEEP_CONSOLE") != "1":
+        hide_console_window()
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)

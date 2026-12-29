@@ -21,9 +21,12 @@ pip install -r requirements.txt
 #   b) 命令行  ：python main.py --set-key sk-你的key
 #   c) 手动编辑：复制 .env.example 为 .env，填 DEEPSEEK_API_KEY=sk-你的key
 
-# 3. 启动（Windows 也可直接双击 start.bat）
+# 3. 启动（Windows 推荐直接双击 start.bat：用 pythonw 静默启动，不弹 cmd 黑框）
 python main.py
 ```
+
+> Windows 下双击 `start.bat` 会用 `pythonw` 无窗口启动，隐藏控制台；日志照常写入 `data/app.log`。
+> 想在命令行里看输出就运行 `python main.py`；若启动方式带出黑框，可用 `set PET_HIDE_CONSOLE=1` 后启动自动隐藏（`set PET_KEEP_CONSOLE=1` 可保留控制台）。
 
 素材已随仓库提供（12 个 GIF + 角色立绘），无需先运行生成脚本；想换形象见第五节。
 

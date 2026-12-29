@@ -226,9 +226,11 @@ def setup_logging(cfg: Dict[str, Any] | None = None) -> logging.Logger:
         "%(asctime)s [%(levelname)s] %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S"
     )
     if not _log_ready:
-        sh = logging.StreamHandler(sys.stdout)
-        sh.setFormatter(fmt)
-        root.addHandler(sh)
+        # pythonw 无控制台时 sys.stdout 为 None，只保留文件日志，避免写流报错
+        if sys.stdout is not None:
+            sh = logging.StreamHandler(sys.stdout)
+            sh.setFormatter(fmt)
+            root.addHandler(sh)
         try:
             fh = logging.handlers.RotatingFileHandler(
                 LOG_PATH, maxBytes=int(lc.get("max_bytes", 1048576)),
@@ -241,6 +243,26 @@ def setup_logging(cfg: Dict[str, Any] | None = None) -> logging.Logger:
         _log_ready = True
     root.setLevel(level)
     return logging.getLogger("pet")
+
+
+def hide_console_window() -> bool:
+    """隐藏当前进程附带的黑色控制台窗口（仅 Windows 生效）。
+
+    由 start.bat 通过环境变量 PET_HIDE_CONSOLE=1 触发；在已有终端里手动
+    运行 `python main.py` 时不会调用，避免把用户自己的终端窗口藏起来。
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+
+        hwnd = ctypes.windll.kernel32.GetConsoleWindow()
+        if not hwnd:
+            return False  # 用 pythonw 启动时本来就没有控制台
+        ctypes.windll.user32.ShowWindow(hwnd, 0)  # SW_HIDE
+        return True
+    except Exception:
+        return False
 
 
 # ---------------------------------------------------------------- 数据库
